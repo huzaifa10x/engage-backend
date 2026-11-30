@@ -159,6 +159,9 @@ final class SendCampaignBatch implements ShouldQueue
 
                 $message->forceFill(['campaign_id' => $campaign->id])->save();
                 $recipient->forceFill(['status' => 'queued', 'message_id' => $message->id, 'reason' => null])->save();
+                if ($marketing) {
+                    $contact->forceFill(['last_marketing_at' => now()])->saveQuietly(); // "got a marketing message in the last N days"
+                }
             } catch (MessagingException $e) {
                 if ($e->errorCode() === ErrorCode::DailyLimitReached) {
                     $limitReached = true; // this recipient stays pending for the next round

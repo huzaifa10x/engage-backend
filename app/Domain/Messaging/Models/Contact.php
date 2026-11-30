@@ -44,6 +44,7 @@ use Illuminate\Validation\ValidationException;
  * @property ?Carbon $last_inbound_at
  * @property ?string $stage_id
  * @property ?Carbon $stage_changed_at
+ * @property ?Carbon $last_marketing_at when the last marketing campaign message went to this contact
  * @property ?CrmStage $stage
  * @property ?array<string, mixed> $contact_permission how the person agreed to be contacted (3.5)
  * @property-read mixed $last_activity_at selected by the Contacts list query (latest activity)
@@ -102,6 +103,7 @@ class Contact extends Model
             'acquisition_latest' => 'array',
             'first_tracked_enquiry_at' => 'datetime',
             'stage_changed_at' => 'datetime',
+            'last_marketing_at' => 'datetime',
         ];
     }
 

@@ -12,6 +12,7 @@ use App\Domain\Chatbots\Models\ChatbotFlow;
 use App\Domain\Chatbots\Services\DataTriggers;
 use App\Domain\Conversions\Models\MetaDataset;
 use App\Domain\Conversions\Services\ConversionTriggers;
+use App\Domain\Crm\Listeners\ContactOwnerFromAssignment;
 use App\Domain\Crm\Models\CrmStage;
 use App\Domain\Crm\Models\NextStep;
 use App\Domain\Data\Models\DataExport;
@@ -21,6 +22,7 @@ use App\Domain\Growth\Links\WaLink;
 use App\Domain\Growth\Models\GrowthSite;
 use App\Domain\Identity\Models\PlatformAdmin;
 use App\Domain\Identity\Models\User;
+use App\Domain\Messaging\Events\ConversationAssigned;
 use App\Domain\Messaging\Events\MessageStored;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
@@ -76,6 +78,7 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(MessageStored::class, EmitMessageWebhooks::class);
         // A customer wrote: a phone notification to whoever should answer.
         Event::listen(MessageStored::class, PushNewMessage::class);
+        Event::listen(ConversationAssigned::class, ContactOwnerFromAssignment::class);
         // Settings › Email notifications: a switched-off category is not emailed to that person.
         Event::listen(NotificationSending::class, [EmailPreferences::class, 'handle']);
 

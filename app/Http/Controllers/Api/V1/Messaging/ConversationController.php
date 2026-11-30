@@ -10,6 +10,7 @@ use App\Domain\Audit\AuditLogger;
 use App\Domain\Automation\FollowUps;
 use App\Domain\Automation\Scheduler;
 use App\Domain\Chatbots\Services\Chatbots;
+use App\Domain\Crm\Services\ActiveDeal;
 use App\Domain\Feedback\FeedbackRequests;
 use App\Domain\Messaging\Enums\ConversationStatus;
 use App\Domain\Messaging\Events\TeammateTyping;
@@ -237,8 +238,23 @@ final class ConversationController extends Controller
 
         // What the first reply will start with, shown above the reply box before sending.
         $conversation->setAttribute('intro_preview', ReplyPromise::introLine($conversation, $this->membership()));
+        // The deal this chat is about, and "Returning customer" (Inbox and CRM handoff III).
+        $conversation->setAttribute('deal', ActiveDeal::summary($conversation));
 
         return ConversationResource::make($conversation->load(['contact.stage', 'phoneNumber']));
+    }
+
+    /** Make active: pins one of the contact's open deals to this chat (null unpins). */
+    public function pinDeal(Request $request, Conversation $conversation): JsonResponse
+    {
+        $this->authorizeThread($conversation);
+        $data = $request->validate(['enquiry_id' => ['present', 'nullable', 'uuid']]);
+        if ($data['enquiry_id'] !== null && ! ActiveDeal::open((string) $conversation->contact_id)->contains('id', $data['enquiry_id'])) {
+            throw ValidationException::withMessages(['enquiry_id' => 'Choose one of this customer’s open deals.']);
+        }
+        $conversation->forceFill(['pinned_enquiry_id' => $data['enquiry_id']])->saveQuietly();
+
+        return response()->json(['data' => ActiveDeal::summary($conversation)]);
     }
 
     /** Inbox health (3.5): window expiry rate, human and automation first response, sales follow-up. */

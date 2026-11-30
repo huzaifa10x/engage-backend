@@ -595,6 +595,7 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
         Route::post('notifications/read', [InboxToolsController::class, 'readNotifications'])->name('notifications.read');
         Route::get('dashboard/summary', [InboxToolsController::class, 'dashboard'])->name('dashboard.summary');
         Route::patch('conversations/{conversation}', [ConversationController::class, 'update'])->name('conversations.update');
+        Route::put('conversations/{conversation}/deal', [ConversationController::class, 'pinDeal'])->name('conversations.pin-deal');
         Route::get('conversations/{conversation}/assignees', [ConversationController::class, 'assignees'])->name('conversations.assignees');
         Route::post('conversations/{conversation}/read', [ConversationController::class, 'read'])->name('conversations.read');
         Route::post('conversations/{conversation}/unread', [ConversationController::class, 'unread'])->name('conversations.unread');
