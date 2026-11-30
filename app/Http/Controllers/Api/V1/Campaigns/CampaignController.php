@@ -96,7 +96,7 @@ final class CampaignController extends Controller
         $marketing = strtoupper((string) $category) === 'MARKETING';
         $daily = $number !== null ? app(MessagingLimits::class)->summary($number) : null;
 
-        $counts = $this->campaigns->counts(['match' => $segment->match ?? 'all', 'rules' => $segment->rules ?? [], 'tag' => $data['audience_tag'] ?? null, 'filter' => $filter], $category, $optedInOnly);
+        $counts = $this->campaigns->counts(['match' => $segment->match ?? 'all', 'rules' => $segment->rules ?? [], 'tag' => $data['audience_tag'] ?? null, 'filter' => $filter], $category, $optedInOnly, $number?->id !== null ? (string) $number->id : null);
         $reach = $entitlements->for($tenant)->get(FeatureKey::CampaignReachMonthly);
 
         return response()->json(['data' => $counts + [
@@ -119,7 +119,7 @@ final class CampaignController extends Controller
             'quiet_hours' => $settings->quietHoursEnabled ? ['start' => $settings->quietHoursStart, 'end' => $settings->quietHoursEnd, 'timezone' => $tenant->timezone ?: 'UTC'] : null,
             // What Meta will charge (USD, paid by the client to Meta), for the contacts that would receive it.
             'cost_estimate' => $template !== null
-                ? app(CostEstimator::class)->estimate($this->campaigns->eligibleQuery(['match' => $segment->match ?? 'all', 'rules' => $segment->rules ?? [], 'tag' => $data['audience_tag'] ?? null, 'filter' => $filter], $category, $optedInOnly), $category, $number?->id)
+                ? app(CostEstimator::class)->estimate($this->campaigns->eligibleQuery(['match' => $segment->match ?? 'all', 'rules' => $segment->rules ?? [], 'tag' => $data['audience_tag'] ?? null, 'filter' => $filter], $category, $optedInOnly, $number?->id !== null ? (string) $number->id : null), $category, $number?->id)
                 : null,
             // Meta re-categorised the template recently: the price changed with it.
             'category_change' => TemplateResource::categoryChange($template),

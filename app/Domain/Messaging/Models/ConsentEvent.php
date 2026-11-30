@@ -33,7 +33,7 @@ class ConsentEvent extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['tenant_id', 'contact_id', 'action', 'source', 'detail', 'message_id', 'membership_id', 'channel', 'wording'];
+    protected $fillable = ['tenant_id', 'contact_id', 'phone_number_id', 'action', 'source', 'detail', 'message_id', 'membership_id', 'channel', 'wording'];
 
     /** @return BelongsTo<Contact, $this> */
     public function contact(): BelongsTo

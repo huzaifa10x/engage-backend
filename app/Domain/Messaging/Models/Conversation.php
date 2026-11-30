@@ -101,11 +101,12 @@ class Conversation extends Model
         if (! $this->isWindowOpen()) {
             return false;
         }
-        if (! $contact->isOptedOut()) {
+        if (! $contact->isOptedOut((string) $this->phone_number_id)) {
             return true;
         }
+        $at = $contact->optedOutAt((string) $this->phone_number_id);
 
-        return $this->last_inbound_at !== null && $contact->opted_out_at !== null && $this->last_inbound_at->gt($contact->opted_out_at);
+        return $this->last_inbound_at !== null && $at !== null && $this->last_inbound_at->gt($at);
     }
 
     /** @return BelongsTo<Contact, $this> */

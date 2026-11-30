@@ -157,7 +157,7 @@ final class CommerceEvents
         /** @var ?MessageTemplate $template */
         $template = MessageTemplate::query()->where('waba_account_id', $number->waba_account_id)->where('name', $rule->template_name)->where('language', $rule->template_language)->first();
         // Marketing: not to anyone who opted out or stopped marketing; order updates go to every customer.
-        if (($blocker = $contact->campaignBlocker($template?->category)) !== null) {
+        if (($blocker = $contact->campaignBlocker($template?->category, false, (string) $number->id)) !== null) {
             throw new Skip($blocker.'.');
         }
 

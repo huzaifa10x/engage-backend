@@ -207,7 +207,7 @@ final class Scheduler
     /** The fixed-order checks. Null = go ahead. */
     private function checks(object $a, ActionHandler $handler, ?Conversation $conversation, ?Contact $contact): ?string
     {
-        if ($handler->needsConsent() && ($contact === null || $contact->isOptedOut())) {
+        if ($handler->needsConsent() && ($contact === null || $contact->isOptedOut($conversation?->phone_number_id !== null ? (string) $conversation->phone_number_id : null))) {
             return 'skipped:opted_out';
         }
         if ($handler->staysOutOfPersonsWay() && $conversation !== null && $this->personOwns($conversation)) {

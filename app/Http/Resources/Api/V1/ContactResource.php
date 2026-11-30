@@ -11,6 +11,7 @@ use App\Domain\Growth\GrowthAccess;
 use App\Domain\Growth\GrowthSettings;
 use App\Domain\Growth\Services\Acquisition;
 use App\Domain\Messaging\Models\Contact;
+use App\Domain\Messaging\Services\ContactConsents;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -53,6 +54,8 @@ final class ContactResource extends JsonResource
             'stage' => $this->stage_id === null ? null : $this->resource->loadMissing('stage')->stage?->summary(),
             'stage_changed_at' => $this->stage_changed_at?->toIso8601String(),
             'consent_state' => $this->consent_state->value,
+            // Marketing consent per WhatsApp number: "Marketing consent · Desert Drive Rentals" (handoff VI.2).
+            'consents' => $this->when($request->routeIs('*contacts.show') || $request->boolean('with_consents'), fn () => ContactConsents::list($this->resource)),
             'opted_out_at' => $this->opted_out_at?->toIso8601String(),
             // The Subscribe / Unsubscribe question is waiting for an answer since then.
             'consent_requested_at' => $this->consent_requested_at?->toIso8601String(),

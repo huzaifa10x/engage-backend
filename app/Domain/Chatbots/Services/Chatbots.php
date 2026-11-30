@@ -111,7 +111,7 @@ final class Chatbots
         }
         // Opted out: the bot may only answer inside a window the customer opened by writing after
         // opting out (the same rule as an agent's reply). Consent is never changed or bypassed here.
-        if ($contact->isOptedOut() && ! $conversation->acceptsFreeFormFrom($contact)) {
+        if ($contact->isOptedOut((string) $conversation->phone_number_id) && ! $conversation->acceptsFreeFormFrom($contact)) {
             return;
         }
         // STOP / START get their own handling and confirmation; the bot never answers them.
@@ -522,7 +522,7 @@ final class Chatbots
         if (! $flow->is_active || $flow->published_version === null || $flow->phone_number_id === null || $flow->kind !== 'bot') {
             return 'skipped:not_live';
         }
-        if ($contact->isOptedOut()) {
+        if ($contact->isOptedOut((string) $flow->phone_number_id)) {
             return 'skipped:opted_out';
         }
         $number = PhoneNumber::query()->find($flow->phone_number_id);
@@ -632,7 +632,7 @@ final class Chatbots
             $conversation->refresh();
             /** @var ?Contact $contact */
             $contact = $conversation->contact()->first();
-            $optedOutSilent = $contact !== null && $contact->isOptedOut() && ! $conversation->acceptsFreeFormFrom($contact);
+            $optedOutSilent = $contact !== null && $contact->isOptedOut((string) $conversation->phone_number_id) && ! $conversation->acceptsFreeFormFrom($contact);
             $outcome = match (true) {
                 ! $restart => $optedOutSilent ? 'opted_out' : 'waiting',
                 ! $conversation->isWindowOpen() => 'window_closed',

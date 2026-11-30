@@ -79,10 +79,10 @@ final class SendMessage
         // (order updates, codes) still go. Free-form replies only inside a window the customer opened by
         // writing to us after opting out, plus the confirmation of the opt-out itself.
         $category = $data['type'] === 'template' ? $this->templateCategory($number, (array) ($data['template'] ?? [])) : null;
-        if ($data['type'] === 'template' && $category === 'MARKETING' && $contact->marketing_opted_out && ! $contact->isOptedOut()) {
+        if ($data['type'] === 'template' && $category === 'MARKETING' && $contact->marketing_opted_out && ! $contact->isOptedOut((string) $conversation->phone_number_id)) {
             throw MessagingException::marketingStopped();
         }
-        if ($contact->isOptedOut() && ! $consentNotice && ! ($freeForm && $conversation->acceptsFreeFormFrom($contact))
+        if ($contact->isOptedOut((string) $conversation->phone_number_id) && ! $consentNotice && ! ($freeForm && $conversation->acceptsFreeFormFrom($contact))
             && ! ($data['type'] === 'template' && in_array($category, ['UTILITY', 'AUTHENTICATION'], true))) {
             throw MessagingException::optedOut();
         }

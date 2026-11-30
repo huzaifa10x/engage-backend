@@ -12,6 +12,7 @@ use App\Domain\Messaging\Models\ConsentEvent;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Message;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\WhatsApp\Models\PhoneNumber;
 
 /**
  * Opt-in / opt-out. STOP-style keywords are honoured automatically on inbound text; an
@@ -147,28 +148,49 @@ final class ConsentService
     }
 
     /** @return bool whether the state changed (false = the contact had already opted out) */
-    public function optOut(Contact $contact, string $source, ?string $detail = null, ?string $messageId = null, ?string $membershipId = null, ?string $wording = null): bool
+    public function optOut(Contact $contact, string $source, ?string $detail = null, ?string $messageId = null, ?string $membershipId = null, ?string $wording = null, ?string $numberId = null): bool
     {
-        if ($contact->consent_state === ConsentState::OptedOut) {
-            return false;
-        }
+        // STOP on one number opts out of that number only (handoff VI.2); without a number, every number.
+        $numbers = $numberId !== null || $messageId !== null
+            ? ContactConsents::numbersFor($contact, $numberId, $messageId)
+            : PhoneNumber::query()->pluck('id')->map(fn ($v) => (string) $v)->all();
 
-        $contact->forceFill(['consent_state' => ConsentState::OptedOut, 'opted_out_at' => now(), 'consent_requested_at' => null])->save();
-        $this->record($contact, 'opted_out', $source, $detail, $messageId, $membershipId, $wording);
-        app(ContactRecord::class)->refresh($contact);
-
-        return true;
+        return $this->change($contact, ConsentState::OptedOut, $numbers, $source, $detail, $messageId, $membershipId, $wording);
     }
 
     /** @return bool whether the state changed (false = the contact had already opted in) */
-    public function optIn(Contact $contact, string $source, ?string $detail = null, ?string $messageId = null, ?string $membershipId = null, ?string $wording = null): bool
+    public function optIn(Contact $contact, string $source, ?string $detail = null, ?string $messageId = null, ?string $membershipId = null, ?string $wording = null, ?string $numberId = null): bool
     {
-        if ($contact->consent_state === ConsentState::OptedIn) {
-            return false;
-        }
+        // Consent belongs to the number the customer opted in to (handoff VI.2).
+        return $this->change($contact, ConsentState::OptedIn, ContactConsents::numbersFor($contact, $numberId, $messageId), $source, $detail, $messageId, $membershipId, $wording);
+    }
 
-        $contact->forceFill(['consent_state' => ConsentState::OptedIn, 'opted_in_at' => now(), 'opted_out_at' => null, 'consent_requested_at' => null])->save();
-        $this->record($contact, 'opted_in', $source, $detail, $messageId, $membershipId, $wording);
+    /**
+     * Records the new state on these numbers; false when every one already had it. A workspace with
+     * no number yet keeps the state on the contact only.
+     *
+     * @param  list<string>  $numbers
+     */
+    private function change(Contact $contact, ConsentState $state, array $numbers, string $source, ?string $detail, ?string $messageId, ?string $membershipId, ?string $wording): bool
+    {
+        $action = $state === ConsentState::OptedIn ? 'opted_in' : 'opted_out';
+        if ($numbers === []) {
+            if ($contact->consent_state === $state) {
+                return false;
+            }
+            $contact->forceFill(['consent_state' => $state, 'consent_requested_at' => null]
+                + ($state === ConsentState::OptedIn ? ['opted_in_at' => now(), 'opted_out_at' => null] : ['opted_out_at' => now()]))->save();
+            $this->record($contact, $action, $source, $detail, $messageId, $membershipId, $wording);
+        } else {
+            $changed = ContactConsents::set($contact, $numbers, $state, $source, $detail, $membershipId);
+            if ($changed === []) {
+                return false;
+            }
+            $contact->forceFill(['consent_requested_at' => null] + ($state === ConsentState::OptedIn ? ['opted_in_at' => now()] : ['opted_out_at' => now()]))->save();
+            foreach ($changed as $number) {
+                $this->record($contact, $action, $source, $detail, $messageId, $membershipId, $wording, $number);
+            }
+        }
         app(ContactRecord::class)->refresh($contact);
 
         return true;
@@ -206,10 +228,11 @@ final class ConsentService
             ])->all();
     }
 
-    private function record(Contact $contact, string $action, string $source, ?string $detail, ?string $messageId, ?string $membershipId, ?string $wording = null): void
+    private function record(Contact $contact, string $action, string $source, ?string $detail, ?string $messageId, ?string $membershipId, ?string $wording = null, ?string $numberId = null): void
     {
         ConsentEvent::query()->create([
             'contact_id' => $contact->id,
+            'phone_number_id' => $numberId,
             'action' => $action,
             'source' => $source,
             'detail' => $detail !== null ? mb_substr($detail, 0, 190) : null,

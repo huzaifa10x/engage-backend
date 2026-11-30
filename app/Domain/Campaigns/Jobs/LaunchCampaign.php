@@ -52,7 +52,7 @@ final class LaunchCampaign implements ShouldQueue
             $capped = $marketing ? $campaigns->cappedContactIds($contacts->modelKeys(), $campaign->id) : [];
             /** @var Contact $contact */
             foreach ($contacts as $contact) {
-                $blocker = $contact->campaignBlocker($campaign->template_category, $campaign->opted_in_only) ?? (isset($capped[$contact->id]) ? 'Frequency cap reached' : null);
+                $blocker = $contact->campaignBlocker($campaign->template_category, $campaign->opted_in_only, (string) $campaign->phone_number_id) ?? (isset($capped[$contact->id]) ? 'Frequency cap reached' : null);
                 $matched++;
                 $eligible += $blocker === null ? 1 : 0;
                 $rows[] = [
@@ -63,7 +63,7 @@ final class LaunchCampaign implements ShouldQueue
                     'status' => $blocker === null ? 'pending' : 'skipped',
                     'reason' => $blocker,
                     // Marketing consent when prepared: campaign results are split by it.
-                    'consent_state' => $marketing ? $contact->marketingConsent() : null,
+                    'consent_state' => $marketing ? $contact->marketingConsent((string) $campaign->phone_number_id) : null,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ];

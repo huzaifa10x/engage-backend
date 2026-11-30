@@ -21,7 +21,6 @@ use App\Domain\Crm\Services\SegmentQuery;
 use App\Domain\Forms\Form;
 use App\Domain\Forms\FormVersion;
 use App\Domain\Growth\Services\Acquisition;
-use App\Domain\Messaging\Enums\ConsentState;
 use App\Domain\Messaging\Enums\ConversationStatus;
 use App\Domain\Messaging\Enums\MessageOrigin;
 use App\Domain\Messaging\Exceptions\MessagingException;
@@ -289,7 +288,7 @@ final class LiveRuntime extends BotRuntime
     {
         $consent = app(ConsentService::class);
         $wasMarketingOut = (bool) $this->contactModel->marketing_opted_out;
-        $changed = $consent->optIn($this->contactModel, 'chatbot', $this->botName());
+        $changed = $consent->optIn($this->contactModel, 'chatbot', $this->botName(), numberId: (string) $this->conversation->phone_number_id);
         $consent->setMarketingPreference($this->contactModel, false, $this->botName(), 'chatbot');
         $this->contactModel->refresh();
         $this->contact = self::snapshot($this->contactModel);
@@ -301,7 +300,7 @@ final class LiveRuntime extends BotRuntime
     {
         $consent = app(ConsentService::class);
         $scope === 'all'
-            ? $consent->optOut($this->contactModel, 'chatbot', $this->botName())
+            ? $consent->optOut($this->contactModel, 'chatbot', $this->botName(), numberId: (string) $this->conversation->phone_number_id)
             : $consent->setMarketingPreference($this->contactModel, true, $this->botName(), 'chatbot');
         $this->contactModel->refresh();
         $this->contact = self::snapshot($this->contactModel);
@@ -312,7 +311,7 @@ final class LiveRuntime extends BotRuntime
         $consent = app(ConsentService::class);
         $detail = $this->botName();
         if ($yes) {
-            $consent->optIn($this->contactModel, ConsentService::SOURCE_FLOW_STEP, $detail, wording: $wording);
+            $consent->optIn($this->contactModel, ConsentService::SOURCE_FLOW_STEP, $detail, wording: $wording, numberId: (string) $this->conversation->phone_number_id);
             $consent->setMarketingPreference($this->contactModel, false, $detail, ConsentService::SOURCE_FLOW_STEP, $wording);
         } else {
             $consent->setMarketingPreference($this->contactModel, true, $detail, ConsentService::SOURCE_FLOW_STEP, $wording);
@@ -325,11 +324,11 @@ final class LiveRuntime extends BotRuntime
     {
         $form = Form::query()->find($version->form_id);
         $consent = app(ConsentService::class);
-        if ($this->contactModel->consent_state === ConsentState::OptedOut || $this->contactModel->marketing_opted_out) {
+        if ($this->contactModel->isOptedOut((string) $this->conversation->phone_number_id) || $this->contactModel->marketing_opted_out) {
             // Ticking the box is a fresh, explicit agreement: it counts, and is recorded with the form's words.
             $consent->setMarketingPreference($this->contactModel, false, $form->name ?? 'WhatsApp form', ConsentService::SOURCE_WHATSAPP_FORM, $wording);
         }
-        $consent->optIn($this->contactModel, ConsentService::SOURCE_WHATSAPP_FORM, ($form->name ?? 'WhatsApp form').' (version '.$version->version.')', wording: $wording);
+        $consent->optIn($this->contactModel, ConsentService::SOURCE_WHATSAPP_FORM, ($form->name ?? 'WhatsApp form').' (version '.$version->version.')', wording: $wording, numberId: (string) $this->conversation->phone_number_id);
         $this->contactModel->refresh();
         $this->contact = self::snapshot($this->contactModel);
     }

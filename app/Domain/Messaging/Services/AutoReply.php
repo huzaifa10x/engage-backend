@@ -57,7 +57,7 @@ final class AutoReply
         $tenant = $this->context->tenantOrNull();
         $settings = self::settings($tenant);
         // A chatbot answers instead: the chatbot engine starts it (Chatbots::pick).
-        if (! $settings['enabled'] || $settings['reply_with'] === 'chatbot' || trim($settings['message']) === '' || $contact->isOptedOut()) {
+        if (! $settings['enabled'] || $settings['reply_with'] === 'chatbot' || trim($settings['message']) === '' || $contact->isOptedOut((string) $inbound->phone_number_id)) {
             return;
         }
         if ($settings['when'] === 'outside_hours' && InboxTools::isOpen($tenant, null, $inbound->getAttribute('phone_number_id'))) {

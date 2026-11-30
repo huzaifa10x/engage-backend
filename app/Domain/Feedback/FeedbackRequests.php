@@ -59,7 +59,7 @@ final class FeedbackRequests
 
             $reason = match (true) {
                 ! $conversation->isWindowOpen() => 'Outside the 24-hour window',
-                $contact->isOptedOut() => 'The customer opted out',
+                $contact->isOptedOut((string) $conversation->phone_number_id) => 'The customer opted out',
                 $this->askedRecently($contact) => 'Asked in the last 7 days',
                 default => null,
             };
@@ -167,7 +167,7 @@ final class FeedbackRequests
         $number = $this->numberFor($contact, $conversationId);
         $reason = match (true) {
             $number === null => 'No connected WhatsApp number',
-            $contact->isOptedOut() => 'The customer opted out',
+            $contact->isOptedOut((string) $number->id) => 'The customer opted out',
             $contact->wa_id === null && $contact->bsuid === null => 'No WhatsApp number',
             $this->askedRecently($contact) => 'Asked in the last 7 days',
             default => null,

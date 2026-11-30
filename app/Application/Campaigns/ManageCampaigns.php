@@ -240,7 +240,7 @@ final class ManageCampaigns
             $campaign->forceFill(['template_category' => strtoupper((string) $template->category)]);
         }
 
-        $counts = $this->counts($audience, $campaign->template_category, $campaign->opted_in_only);
+        $counts = $this->counts($audience, $campaign->template_category, $campaign->opted_in_only, (string) $campaign->phone_number_id);
         if ($counts['eligible'] === 0) {
             throw CampaignException::cannot('Nobody in this audience can be messaged: '.($counts['matched'] === 0 ? 'no contact matches the segment.'
                 : (strtoupper((string) $campaign->template_category) === 'MARKETING' ? 'all the matching contacts opted out, stopped marketing messages or have no WhatsApp number.' : 'none of the matching contacts has a WhatsApp number.')));
@@ -427,20 +427,21 @@ final class ManageCampaigns
      * @param  array{match?: string, rules?: array<int, array<string, mixed>>, tag?: ?string, filter?: mixed}|null  $audience
      * @return array{matched: int, eligible: int, excluded: array<string, int>, consent: ?array{opted_in: int, unknown: int, opted_out: int}}
      */
-    public function counts(?array $audience, ?string $category, bool $optedInOnly = false): array
+    public function counts(?array $audience, ?string $category, bool $optedInOnly = false, ?string $numberId = null): array
     {
         $matched = $this->audienceQuery($audience)->count();
-        $eligible = $this->eligibleQuery($audience, $category, $optedInOnly)->count();
+        $eligible = $this->eligibleQuery($audience, $category, $optedInOnly, $numberId)->count();
+        $state = $this->consentSql($numberId);
         $withNumber = fn () => $this->audienceQuery($audience)->where(fn (Builder $w) => $w->whereNotNull('wa_id')->orWhereNotNull('bsuid'));
         $excluded = ['no_number' => $matched - $withNumber()->count(), 'opted_out' => 0, 'stopped_marketing' => 0, 'frequency_cap' => 0];
         /** @var ?array{opted_in: int, unknown: int, opted_out: int} $consent */
         $consent = null;
         if (strtoupper((string) $category) === 'MARKETING') {
-            $excluded['opted_out'] = $withNumber()->where('consent_state', ConsentState::OptedOut->value)->count();
-            $excluded['stopped_marketing'] = $withNumber()->where('consent_state', '!=', ConsentState::OptedOut->value)->where('marketing_opted_out', true)->count();
+            $excluded['opted_out'] = $withNumber()->whereRaw("{$state[0]} = ?", [...$state[1], ConsentState::OptedOut->value])->count();
+            $excluded['stopped_marketing'] = $withNumber()->whereRaw("{$state[0]} <> ?", [...$state[1], ConsentState::OptedOut->value])->where('marketing_opted_out', true)->count();
             // Marketing consent of everyone with a number: opted in, unknown (no record), opted out (always excluded).
-            $optedIn = $withNumber()->where('consent_state', ConsentState::OptedIn->value)->where('marketing_opted_out', false)->count();
-            $unknown = $withNumber()->where('consent_state', ConsentState::Unknown->value)->where('marketing_opted_out', false)->count();
+            $optedIn = $withNumber()->whereRaw("{$state[0]} = ?", [...$state[1], ConsentState::OptedIn->value])->where('marketing_opted_out', false)->count();
+            $unknown = $withNumber()->whereRaw("{$state[0]} = ?", [...$state[1], ConsentState::Unknown->value])->where('marketing_opted_out', false)->count();
             $consent = ['opted_in' => $optedIn, 'unknown' => $unknown, 'opted_out' => $excluded['opted_out'] + $excluded['stopped_marketing']];
             $excluded['no_consent_record'] = $optedInOnly ? $unknown : 0;
             $excluded['frequency_cap'] = max(0, $matched - $eligible - $excluded['no_number'] - $excluded['opted_out'] - $excluded['stopped_marketing'] - $excluded['no_consent_record']);
@@ -511,12 +512,26 @@ final class ManageCampaigns
     }
 
     /**
+     * The contact's consent for one number (no record for it: unknown; no record for any number yet:
+     * the contact's own state), or the contact's summary without a number.
+     *
+     * @return array{0: string, 1: list<string>}
+     */
+    private function consentSql(?string $numberId): array
+    {
+        return $numberId === null
+            ? ['contacts.consent_state', []]
+            : ["coalesce((SELECT cc.state FROM contact_consents cc WHERE cc.contact_id = contacts.id AND cc.phone_number_id = ?),
+                CASE WHEN EXISTS (SELECT 1 FROM contact_consents cx WHERE cx.contact_id = contacts.id) THEN 'unknown' ELSE contacts.consent_state END)", [$numberId]];
+    }
+
+    /**
      * The SQL twin of Contact::campaignBlocker(), for counting before launch.
      *
      * @param  array{match?: string, rules?: array<int, array<string, mixed>>, tag?: ?string, filter?: mixed}|null  $audience
      * @return Builder<Contact>
      */
-    public function eligibleQuery(?array $audience, ?string $category, bool $optedInOnly = false): Builder
+    public function eligibleQuery(?array $audience, ?string $category, bool $optedInOnly = false, ?string $numberId = null): Builder
     {
         $query = $this->audienceQuery($audience)
             ->where(fn (Builder $w) => $w->whereNotNull('wa_id')->orWhereNotNull('bsuid'));
@@ -525,7 +540,9 @@ final class ManageCampaigns
             // Unknown and opted-in contacts receive marketing; never anyone who opted out (STOP) or
             // opted out of marketing. With "Send only to opted-in contacts", only recorded opt-ins.
             // Utility and authentication go to everyone.
-            $query->where('consent_state', $optedInOnly ? '=' : '!=', $optedInOnly ? ConsentState::OptedIn->value : ConsentState::OptedOut->value)
+            // Consent for the number the campaign sends from (handoff VI.2).
+            [$state, $bindings] = $this->consentSql($numberId);
+            $query->whereRaw($state.($optedInOnly ? ' = ?' : ' <> ?'), [...$bindings, $optedInOnly ? ConsentState::OptedIn->value : ConsentState::OptedOut->value])
                 ->where('marketing_opted_out', false);
 
             $cap = ComplianceSettings::for($this->context->tenant())->marketingFrequencyCap;

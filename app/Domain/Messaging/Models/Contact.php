@@ -7,6 +7,7 @@ namespace App\Domain\Messaging\Models;
 use App\Domain\Access\PhoneVisibility;
 use App\Domain\Crm\Models\CrmStage;
 use App\Domain\Messaging\Enums\ConsentState;
+use App\Domain\Messaging\Services\ContactConsents;
 use App\Domain\Tenancy\Concerns\BelongsToTenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\WhatsApp\Models\PhoneNumber;
@@ -126,19 +127,20 @@ class Contact extends Model
      * out (STOP) or stopped marketing messages in WhatsApp; Unknown and opted-in contacts receive it.
      * Utility and authentication templates (order updates, codes) go to every contact with a number.
      */
-    public function campaignBlocker(?string $category, bool $optedInOnly = false): ?string
+    public function campaignBlocker(?string $category, bool $optedInOnly = false, ?string $numberId = null): ?string
     {
         if ($this->wa_id === null && $this->bsuid === null) {
             return 'No WhatsApp number';
         }
         if (strtoupper((string) $category) === 'MARKETING') {
-            if ($this->consent_state === ConsentState::OptedOut) {
+            $state = ContactConsents::stateFor($this, $numberId);
+            if ($state === ConsentState::OptedOut) {
                 return 'Opted out';
             }
             if ($this->marketing_opted_out) {
                 return 'Opted out of marketing';
             }
-            if ($optedInOnly && $this->consent_state !== ConsentState::OptedIn) {
+            if ($optedInOnly && $state !== ConsentState::OptedIn) {
                 return 'No consent record (this campaign sends only to opted-in contacts)';
             }
         }
@@ -150,18 +152,49 @@ class Contact extends Model
      * Consent for marketing, in three states: opted_in (a recorded opt-in), opted_out (STOP, the
      * WhatsApp setting, manual, or "No" to the consent question) or unknown (no record either way).
      */
-    public function marketingConsent(): string
+    public function marketingConsent(?string $numberId = null): string
     {
+        $state = ContactConsents::stateFor($this, $numberId);
+
         return match (true) {
-            $this->consent_state === ConsentState::OptedOut || $this->marketing_opted_out => 'opted_out',
-            $this->consent_state === ConsentState::OptedIn => 'opted_in',
+            $state === ConsentState::OptedOut || $this->marketing_opted_out => 'opted_out',
+            $state === ConsentState::OptedIn => 'opted_in',
             default => 'unknown',
         };
     }
 
-    public function isOptedOut(): bool
+    /** Opted out of this number (handoff VI.2); without a number, the contact's summary. */
+    public function isOptedOut(?string $numberId = null): bool
     {
-        return $this->consent_state === ConsentState::OptedOut;
+        return ContactConsents::stateFor($this, $numberId) === ConsentState::OptedOut;
+    }
+
+    /** @var array<string, string>|null phone number id → consent state, loaded once */
+    private ?array $consentByNumber = null;
+
+    /** @return array<string, string> */
+    public function consentByNumber(): array
+    {
+        return $this->consentByNumber ??= ContactConsent::query()->where('contact_id', $this->id)->pluck('state', 'phone_number_id')
+            ->mapWithKeys(fn ($state, $number) => [(string) $number => (string) $state])->all();
+    }
+
+    public function forgetConsentByNumber(): void
+    {
+        $this->consentByNumber = null;
+    }
+
+    /** When the contact opted out of this number (its own record), or of everything. */
+    public function optedOutAt(?string $numberId = null): ?Carbon
+    {
+        if ($numberId !== null) {
+            $at = ContactConsent::query()->where('contact_id', $this->id)->where('phone_number_id', $numberId)->where('state', ConsentState::OptedOut->value)->value('changed_at');
+            if ($at !== null) {
+                return Carbon::parse((string) $at);
+            }
+        }
+
+        return $this->opted_out_at;
     }
 
     /**

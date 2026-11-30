@@ -17,6 +17,7 @@ use App\Domain\Messaging\Services\ConsentAutoReply;
 use App\Domain\Messaging\Services\ConsentService;
 use App\Domain\Tenancy\Models\TenantMembership;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\WhatsApp\Models\PhoneNumber;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\ContactResource;
 use Illuminate\Database\Eloquent\Builder;
@@ -297,6 +298,8 @@ final class ContactController extends Controller
             'note' => [Rule::requiredIf(fn () => $request->input('method') === 'other'), 'nullable', 'string', 'min:'.($request->input('method') === 'other' ? 5 : 0), 'max:150'],
             'notify' => ['sometimes', 'boolean'],
             'conversation_id' => ['nullable', 'uuid'],
+            // Consent belongs to a WhatsApp number (handoff VI.2): the chat's number, or the one named.
+            'phone_number_id' => ['nullable', 'uuid'],
         ], [
             'method.required' => 'Say how the consent was obtained.',
             'note.required' => 'Describe how the consent was obtained.',
@@ -306,13 +309,19 @@ final class ContactController extends Controller
         $note = trim(self::CONSENT_METHODS[$data['method']].(isset($data['note']) && trim($data['note']) !== '' ? ' · '.trim($data['note']) : ''));
         // The customer opted out themselves (STOP, the Unsubscribe button, WhatsApp's own setting): only
         // they can opt back in (START or Subscribe). A teammate cannot override their own choice.
-        if ($in && $contact->consent_state === ConsentState::OptedOut && ($by = $consent->customerOptOut($contact)) !== null) {
+        $numberId = $data['phone_number_id']
+            ?? (isset($data['conversation_id']) ? Conversation::query()->where('contact_id', $contact->id)->whereKey($data['conversation_id'])->value('phone_number_id') : null);
+        $numberId = $numberId !== null ? (string) $numberId : null;
+        if ($numberId !== null && ! PhoneNumber::query()->whereKey($numberId)->exists()) {
+            throw ValidationException::withMessages(['phone_number_id' => 'Choose one of your WhatsApp numbers.']);
+        }
+        if ($in && $contact->isOptedOut($numberId) && ($by = $consent->customerOptOut($contact)) !== null) {
             throw ValidationException::withMessages(['state' => "This customer opted out themselves ({$by}). Only they can opt back in: ask for marketing consent in the chat, or they can reply START."]);
         }
 
         $changed = $in
-            ? $consent->optIn($contact, 'agent', $note, membershipId: $context->membership()?->id)
-            : $consent->optOut($contact, 'agent', $note, membershipId: $context->membership()?->id);
+            ? $consent->optIn($contact, 'agent', $note, membershipId: $context->membership()?->id, numberId: $numberId)
+            : $consent->optOut($contact, 'agent', $note, membershipId: $context->membership()?->id, numberId: $numberId);
 
         // An opt-out ends any chatbot conversation with this contact at once (as a typed STOP does).
         if ($changed && ! $in) {
