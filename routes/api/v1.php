@@ -20,6 +20,7 @@ use App\Http\Controllers\Api\V1\Conversions\ConversionsController;
 use App\Http\Controllers\Api\V1\Crm\CrmController;
 use App\Http\Controllers\Api\V1\Crm\CrmSyncController;
 use App\Http\Controllers\Api\V1\Crm\EnquiryController;
+use App\Http\Controllers\Api\V1\Crm\PipelineController;
 use App\Http\Controllers\Api\V1\Crm\StageController;
 use App\Http\Controllers\Api\V1\DataController;
 use App\Http\Controllers\Api\V1\DeveloperController;
@@ -509,12 +510,14 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
     // Pipeline stages and stage history (CN-01): every change is logged.
     Route::middleware('can:'.Permission::ContactsView->value)->group(function () {
         Route::get('crm/stages', [StageController::class, 'index'])->name('crm.stages.index');
+        Route::get('crm/pipeline', [PipelineController::class, 'show'])->name('crm.pipeline.show');
         Route::get('contacts/{contact}/stage-history', [StageController::class, 'history'])->whereUuid('contact')->name('contacts.stage-history');
     });
     Route::middleware('can:'.Permission::ContactsUpdate->value)->group(function () {
         Route::post('contacts/{contact}/stage', [StageController::class, 'move'])->whereUuid('contact')->name('contacts.stage');
     });
     Route::middleware('can:'.Permission::SettingsManage->value)->group(function () {
+        Route::put('crm/pipeline', [PipelineController::class, 'update'])->name('crm.pipeline.update');
         Route::post('crm/stages', [StageController::class, 'store'])->name('crm.stages.store');
         Route::post('crm/stages/suggested', [StageController::class, 'suggest'])->name('crm.stages.suggest');
         Route::put('crm/stages/order', [StageController::class, 'reorder'])->name('crm.stages.reorder');

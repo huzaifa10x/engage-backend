@@ -39,7 +39,7 @@ class CrmStage extends Model
     public const SUGGESTED = [
         ['name' => 'New', 'color' => 'info', 'group' => self::OPEN],
         ['name' => 'Qualified', 'color' => 'warn', 'group' => self::OPEN],
-        ['name' => 'Quote sent', 'color' => 'brand', 'group' => self::OPEN],
+        ['name' => 'Quoted', 'color' => 'brand', 'group' => self::OPEN],
         ['name' => 'Booked', 'color' => 'info', 'group' => self::OPEN],
         ['name' => 'Won', 'color' => 'good', 'group' => self::WON],
         ['name' => 'Lost', 'color' => 'grey', 'group' => self::LOST],

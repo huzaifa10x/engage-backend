@@ -98,7 +98,7 @@ final class PublicApiEnquiriesTest extends TestCase
         $enquiry = $this->api($key)->getJson('/api/public/v1/enquiries')->assertOk()->json('data.0');
 
         $this->api($key)->postJson("/api/public/v1/enquiries/{$enquiry['id']}/stage", ['stage_id' => $this->stage('Qualified'), 'version' => $enquiry['version']])->assertOk();
-        $this->api($key)->postJson("/api/public/v1/enquiries/{$enquiry['id']}/stage", ['stage_id' => $this->stage('Quote sent'), 'version' => $enquiry['version']])
+        $this->api($key)->postJson("/api/public/v1/enquiries/{$enquiry['id']}/stage", ['stage_id' => $this->stage('Quoted'), 'version' => $enquiry['version']])
             ->assertStatus(409)->assertJsonPath('error.code', 'conflict');
 
         $now = $this->api($key)->getJson("/api/public/v1/enquiries/{$enquiry['id']}")->assertOk()->json('data');

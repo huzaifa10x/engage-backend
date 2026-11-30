@@ -28,7 +28,8 @@ use Illuminate\Support\Carbon;
  * @property ?string $stage_id
  * @property int $stage_version raised by every stage change; a screen sends back the one it loaded (item 4)
  * @property ?string $lost_reason
- * @property ?Carbon $stage_changed_at
+ * @property ?Carbon $stage_changed_at when the deal entered its stage (for Won the purchase date, for Lost the lost date)
+ * @property bool $stage_entered_estimated filled from the last update when the stage history had no record
  * @property ?Carbon $last_activity_at
  * @property ?string $title what the enquiry is about (3.3, B1)
  * @property ?string $value
@@ -57,7 +58,7 @@ class Enquiry extends Model
     public const PERIODS = ['once' => 'one-off', 'month' => '/ month', 'year' => '/ year'];
 
     protected $fillable = ['tenant_id', 'contact_id', 'number', 'conversation_id', 'started_at', 'started_by', 'start_reason', 'source', 'source_confidence',
-        'source_detail', 'owner_membership_id', 'stage_id', 'stage_version', 'lost_reason', 'stage_changed_at', 'last_activity_at',
+        'source_detail', 'owner_membership_id', 'stage_id', 'stage_version', 'lost_reason', 'stage_changed_at', 'stage_entered_estimated', 'last_activity_at',
         'title', 'value', 'value_period', 'expected_close_on', 'details_version', 'details_updated_by', 'details_updated_at'];
 
     public function isImported(): bool
@@ -79,7 +80,7 @@ class Enquiry extends Model
 
     protected function casts(): array
     {
-        return ['started_at' => 'datetime', 'last_activity_at' => 'datetime', 'stage_changed_at' => 'datetime', 'stage_version' => 'integer', 'source_detail' => 'array', 'number' => 'integer',
+        return ['started_at' => 'datetime', 'last_activity_at' => 'datetime', 'stage_changed_at' => 'datetime', 'stage_entered_estimated' => 'boolean', 'stage_version' => 'integer', 'source_detail' => 'array', 'number' => 'integer',
             'expected_close_on' => 'date', 'details_version' => 'integer', 'details_updated_at' => 'datetime'];
     }
 }

@@ -60,7 +60,7 @@ final class StagesTest extends TestCase
     public function test_the_default_stages_come_in_order_with_their_groups_and_new_workspaces_get_them(): void
     {
         $stages = collect($this->postJson('/api/v1/crm/stages/suggested')->assertOk()->json('data'));
-        $this->assertSame(['New', 'Qualified', 'Quote sent', 'Booked', 'Won', 'Lost'], $stages->pluck('name')->all());
+        $this->assertSame(['New', 'Qualified', 'Quoted', 'Booked', 'Won', 'Lost'], $stages->pluck('name')->all());
         $this->assertSame(['open', 'open', 'open', 'open', 'won', 'lost'], $stages->pluck('group')->all());
         $this->postJson('/api/v1/crm/stages/suggested')->assertUnprocessable();
 
@@ -69,7 +69,7 @@ final class StagesTest extends TestCase
             'name' => 'Jane Doe', 'email' => 'jane@fastwheels.ae', 'password' => 'Secret123456', 'password_confirmation' => 'Secret123456', 'company_name' => 'Fast Wheels',
         ])->assertCreated();
         $new = $this->tenantContext()->bypass(fn () => Tenant::query()->where('billing_email', 'jane@fastwheels.ae')->sole());
-        $this->assertSame(['New', 'Qualified', 'Quote sent', 'Booked', 'Won', 'Lost'],
+        $this->assertSame(['New', 'Qualified', 'Quoted', 'Booked', 'Won', 'Lost'],
             $this->tenantContext()->run($new, fn () => CrmStage::query()->orderBy('position')->pluck('name')->all()));
     }
 
@@ -77,7 +77,9 @@ final class StagesTest extends TestCase
     {
         $s = $this->suggested();
         $this->patchJson("/api/v1/crm/stages/{$s['Won']}", ['name' => 'Rented'])->assertOk()->assertJsonPath('data.group', 'won');
-        $this->postJson('/api/v1/crm/stages', ['name' => 'No show', 'group' => 'lost'])->assertCreated()->assertJsonPath('data.group', 'lost');
+        // Won and Lost are fixed, one of each: a new stage is always an open one.
+        $this->postJson('/api/v1/crm/stages', ['name' => 'No show', 'group' => 'lost'])->assertUnprocessable();
+        $this->postJson('/api/v1/crm/stages', ['name' => 'No show'])->assertCreated()->assertJsonPath('data.group', 'open');
         $this->postJson('/api/v1/crm/stages', ['name' => 'Odd', 'group' => 'maybe'])->assertUnprocessable();
         $this->postJson('/api/v1/crm/stages', ['name' => 'won'])->assertCreated()->assertJsonPath('data.group', 'open'); // "Won" was renamed
     }
@@ -87,7 +89,7 @@ final class StagesTest extends TestCase
         $s = $this->suggested();
         $id = $this->contact('+971501110001');
 
-        foreach (['New', 'Qualified', 'Quote sent', 'Booked'] as $name) {
+        foreach (['New', 'Qualified', 'Quoted', 'Booked'] as $name) {
             $this->move($id, $s[$name])->assertOk()->assertJsonPath('data.stage.name', $name);
         }
         $this->move($id, $s['Lost'], ['reason' => 'Chose another company'])->assertOk();
@@ -128,11 +130,11 @@ final class StagesTest extends TestCase
         $this->postJson("/api/v1/contacts/{$id}/stage", ['stage_id' => $s['Qualified'], 'version' => $loaded])->assertOk();
 
         $this->actingAsMember($this->owner);
-        $this->postJson("/api/v1/contacts/{$id}/stage", ['stage_id' => $s['Quote sent'], 'version' => $loaded])->assertStatus(409)
+        $this->postJson("/api/v1/contacts/{$id}/stage", ['stage_id' => $s['Quoted'], 'version' => $loaded])->assertStatus(409)
             ->assertJsonPath('error.code', 'conflict')
             ->assertJsonPath('error.message', 'This lead was updated by Sara Ahmed. Check its stage and try again.');
         $this->assertSame('Qualified', $this->current($id)['stage']['name'], 'not overwritten');
-        $this->postJson("/api/v1/contacts/{$id}/stage", ['stage_id' => $s['Quote sent']])->assertUnprocessable(); // the version is required
+        $this->postJson("/api/v1/contacts/{$id}/stage", ['stage_id' => $s['Quoted']])->assertUnprocessable(); // the version is required
     }
 
     public function test_won_needs_a_verified_payment_or_a_reference_from_anyone_who_replies(): void
@@ -173,7 +175,7 @@ final class StagesTest extends TestCase
     {
         $s = $this->suggested();
         $id = $this->contact('+971501110005');
-        $this->move($id, $s['Lost'])->assertUnprocessable()->assertJsonPath('error.details.fields.reason.0', 'Say why this lead was lost.');
+        $this->move($id, $s['Lost'])->assertUnprocessable()->assertJsonPath('error.details.fields.reason.0', 'Say why this deal was lost.');
         $this->move($id, $s['Lost'], ['reason' => 'Too expensive'])->assertOk();
     }
 
@@ -206,11 +208,11 @@ final class StagesTest extends TestCase
         $this->deleteJson("/api/v1/crm/stages/{$s['Booked']}")->assertUnprocessable(); // contact still on it
         $this->move($id, null)->assertOk()->assertJsonPath('data.stage', null);
         $this->deleteJson("/api/v1/crm/stages/{$s['Booked']}")->assertNoContent();
-        $this->deleteJson("/api/v1/crm/stages/{$s['Quote sent']}")->assertNoContent();
+        $this->deleteJson("/api/v1/crm/stages/{$s['Quoted']}")->assertNoContent();
 
         $all = collect($this->getJson('/api/v1/crm/stages?include_archived=1')->json('data'))->keyBy('name');
         $this->assertTrue($all['Booked']['archived'], 'kept for history');
-        $this->assertFalse($all->has('Quote sent'), 'never used: deleted');
+        $this->assertFalse($all->has('Quoted'), 'never used: deleted');
         $this->move($id, $s['Booked'])->assertUnprocessable();
     }
 
@@ -218,30 +220,28 @@ final class StagesTest extends TestCase
     {
         $s = $this->suggested();
         $id = $this->contact('+971501110017');
-        $this->move($id, $s['Quote sent'])->assertOk();
+        $this->move($id, $s['Quoted'])->assertOk();
         $first = $this->current($id)['id'];
         // A second enquiry becomes the current one and moves to New: only the first stays on "Quote sent".
         $this->postJson("/api/v1/contacts/{$id}/enquiries")->assertCreated();
         $this->move($id, $s['New'], ['version' => 0])->assertOk();
         $this->getJson("/api/v1/contacts/{$id}")->assertJsonPath('data.stage.name', 'New');
 
-        $this->deleteJson("/api/v1/crm/stages/{$s['Quote sent']}")->assertUnprocessable()
+        $this->deleteJson("/api/v1/crm/stages/{$s['Quoted']}")->assertUnprocessable()
             ->assertJsonPath('error.details.fields.stage.0', '1 enquiry is in this stage. Move it to another stage first.');
-        $this->assertSame(1, collect($this->getJson('/api/v1/crm/stages')->json('data'))->firstWhere('id', $s['Quote sent'])['enquiries']);
+        $this->assertSame(1, collect($this->getJson('/api/v1/crm/stages')->json('data'))->firstWhere('id', $s['Quoted'])['enquiries']);
         $this->postJson("/api/v1/contacts/{$id}/stage", ['stage_id' => $s['New'], 'version' => 1, 'enquiry_id' => $first])->assertOk();
-        $this->deleteJson("/api/v1/crm/stages/{$s['Quote sent']}")->assertNoContent();
+        $this->deleteJson("/api/v1/crm/stages/{$s['Quoted']}")->assertNoContent();
 
-        // The only Won and Lost stages cannot be archived or moved to another group.
+        // Won and Lost are fixed: never deleted, moved to another group or duplicated.
         $this->deleteJson("/api/v1/crm/stages/{$s['Won']}")->assertUnprocessable()
-            ->assertJsonPath('error.details.fields.stage.0', 'Archiving this stage would leave no Won stage. Keep at least one Open, one Won and one Lost stage.');
+            ->assertJsonPath('error.details.fields.stage.0', 'Won and Lost are fixed stages. Rename them instead.');
         $this->patchJson("/api/v1/crm/stages/{$s['Lost']}", ['group' => 'open'])->assertUnprocessable();
-        $paid = $this->postJson('/api/v1/crm/stages', ['name' => 'Paid', 'group' => 'won'])->assertCreated()->json('data.id');
-        $this->deleteJson("/api/v1/crm/stages/{$s['Won']}")->assertNoContent();
-        $this->assertSame('won', collect($this->getJson('/api/v1/crm/stages')->json('data'))->firstWhere('id', $paid)['group']);
+        $this->postJson('/api/v1/crm/stages', ['name' => 'Paid', 'group' => 'won'])->assertUnprocessable();
 
         // An archived stage comes back with Restore.
-        $this->postJson("/api/v1/crm/stages/{$s['Quote sent']}/restore")->assertOk()->assertJsonPath('data.name', 'Quote sent');
-        $this->postJson("/api/v1/crm/stages/{$s['Quote sent']}/restore")->assertStatus(422);
+        $this->postJson("/api/v1/crm/stages/{$s['Quoted']}/restore")->assertOk()->assertJsonPath('data.name', 'Quoted');
+        $this->postJson("/api/v1/crm/stages/{$s['Quoted']}/restore")->assertStatus(422);
     }
 
     public function test_names_are_unique_and_order_can_change(): void
@@ -250,7 +250,7 @@ final class StagesTest extends TestCase
         $this->postJson('/api/v1/crm/stages', ['name' => 'won'])->assertUnprocessable();
         $hot = $this->postJson('/api/v1/crm/stages', ['name' => 'Hot', 'color' => 'bad'])->assertCreated()->json('data.id');
 
-        $order = [$s['New'], $hot, $s['Qualified'], $s['Quote sent'], $s['Booked'], $s['Won'], $s['Lost']];
+        $order = [$s['New'], $hot, $s['Qualified'], $s['Quoted'], $s['Booked'], $s['Won'], $s['Lost']];
         $this->putJson('/api/v1/crm/stages/order', ['ids' => $order])->assertOk();
         $this->assertSame($order, collect($this->getJson('/api/v1/crm/stages')->json('data'))->pluck('id')->all());
         $this->putJson('/api/v1/crm/stages/order', ['ids' => [$hot]])->assertUnprocessable();

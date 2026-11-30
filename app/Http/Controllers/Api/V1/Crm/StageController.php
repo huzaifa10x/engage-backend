@@ -10,6 +10,7 @@ use App\Domain\Audit\AuditLogger;
 use App\Domain\Crm\Models\ContactStageEvent;
 use App\Domain\Crm\Models\CrmStage;
 use App\Domain\Crm\Services\EnquiryStages;
+use App\Domain\Crm\Services\PipelineSettings;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Timeline\Enquiry;
@@ -26,7 +27,7 @@ final class StageController extends Controller
 {
     private const MAX_STAGES = 30;
 
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(private readonly AuditLogger $audit, private readonly PipelineSettings $pipeline) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -48,7 +49,8 @@ final class StageController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:40'],
             'color' => ['nullable', Rule::in(CrmStage::COLORS)],
-            'group' => ['nullable', Rule::in(CrmStage::GROUPS)],
+            // Won and Lost are fixed: exactly one of each (handoff IV.1). New stages are open ones.
+            'group' => ['nullable', Rule::in([CrmStage::OPEN])],
         ]);
         if (CrmStage::query()->active()->count() >= self::MAX_STAGES) {
             throw ValidationException::withMessages(['name' => 'A pipeline can have up to '.self::MAX_STAGES.' stages.']);
@@ -58,15 +60,17 @@ final class StageController extends Controller
         $stage = CrmStage::query()->create([
             'name' => trim($data['name']),
             'color' => $data['color'] ?? 'grey',
-            'group' => $data['group'] ?? CrmStage::OPEN,
-            'position' => (int) CrmStage::query()->max('position') + 1,
+            'group' => CrmStage::OPEN,
+            'position' => (int) CrmStage::query()->active()->where('group', CrmStage::OPEN)->max('position') + 1,
         ]);
+        $this->pipeline->renumber();
+        $stage->refresh();
         $this->audit->record('crm_stage.created', $stage, after: $stage->summary());
 
         return response()->json(['data' => $stage->summary() + ['position' => $stage->position, 'contacts' => 0]], 201);
     }
 
-    /** Creates the default pipeline (New, Qualified, Quote sent, Booked, Won, Lost) for a workspace with no stages. */
+    /** Creates the default pipeline (New, Qualified, Quoted, Booked, Won, Lost) for a workspace with no stages. */
     public function suggest(): JsonResponse
     {
         if (CrmStage::query()->active()->exists()) {
@@ -87,16 +91,13 @@ final class StageController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:40'],
             'color' => ['sometimes', Rule::in(CrmStage::COLORS)],
-            // Open, Won or Lost: reports count by group, so renaming a stage never breaks them.
-            'group' => ['sometimes', Rule::in(CrmStage::GROUPS)],
+            // A stage's group never changes: Won and Lost are fixed, one of each (handoff IV.1).
+            'group' => ['sometimes', Rule::in([$stage->group])],
         ]);
         abort_if($stage->archived_at !== null, 422, 'Archived stages cannot be changed.');
         if (isset($data['name'])) {
             $data['name'] = trim($data['name']);
             $this->ensureUniqueName($data['name'], $stage->id);
-        }
-        if (isset($data['group']) && $data['group'] !== $stage->group) {
-            $this->ensureGroupKept($stage, 'Moving');
         }
         $before = $stage->summary();
         $stage->fill($data)->save();
@@ -109,14 +110,18 @@ final class StageController extends Controller
     public function reorder(Request $request): JsonResponse
     {
         $data = $request->validate(['ids' => ['required', 'array', 'max:'.self::MAX_STAGES], 'ids.*' => ['uuid']]);
-        $active = CrmStage::query()->active()->pluck('id')->all();
-        if (array_diff($active, $data['ids']) !== [] || array_diff($data['ids'], $active) !== []) {
+        // Won and Lost always stay last; only open stages are reordered (they may be sent or left out).
+        $closed = CrmStage::query()->active()->where('group', '!=', CrmStage::OPEN)->pluck('id')->all();
+        $ids = array_values(array_diff($data['ids'], $closed));
+        $active = CrmStage::query()->active()->where('group', CrmStage::OPEN)->pluck('id')->all();
+        if (array_diff($active, $ids) !== [] || array_diff($ids, $active) !== [] || count($ids) !== count(array_unique($ids))) {
             throw ValidationException::withMessages(['ids' => 'Send every active stage once.']);
         }
-        DB::transaction(function () use ($data) {
-            foreach (array_values($data['ids']) as $i => $id) {
+        DB::transaction(function () use ($ids) {
+            foreach ($ids as $i => $id) {
                 CrmStage::query()->whereKey($id)->update(['position' => $i + 1]);
             }
+            $this->pipeline->renumber();
         });
 
         return $this->index($request);
@@ -129,6 +134,9 @@ final class StageController extends Controller
      */
     public function destroy(CrmStage $stage): JsonResponse
     {
+        if ($stage->group !== CrmStage::OPEN) {
+            throw ValidationException::withMessages(['stage' => 'Won and Lost are fixed stages. Rename them instead.']);
+        }
         $enquiries = Enquiry::query()->where('stage_id', $stage->id)->count();
         if ($enquiries > 0 || Contact::query()->withTrashed()->where('stage_id', $stage->id)->exists()) {
             throw ValidationException::withMessages(['stage' => $enquiries === 1
@@ -147,11 +155,16 @@ final class StageController extends Controller
     public function restore(CrmStage $stage): JsonResponse
     {
         abort_if($stage->archived_at === null, 422, 'This stage is not archived.');
+        if ($stage->group !== CrmStage::OPEN && CrmStage::query()->active()->where('group', $stage->group)->exists()) {
+            throw ValidationException::withMessages(['stage' => 'There is already a '.ucfirst($stage->group).' stage. A pipeline has exactly one.']);
+        }
         if (CrmStage::query()->active()->count() >= self::MAX_STAGES) {
             throw ValidationException::withMessages(['stage' => 'A pipeline can have up to '.self::MAX_STAGES.' stages.']);
         }
         $this->ensureUniqueName($stage->name);
-        $stage->forceFill(['archived_at' => null, 'position' => (int) CrmStage::query()->max('position') + 1])->save();
+        $stage->forceFill(['archived_at' => null, 'position' => (int) CrmStage::query()->active()->where('group', CrmStage::OPEN)->max('position') + 1])->save();
+        $this->pipeline->renumber();
+        $stage->refresh();
         $this->audit->record('crm_stage.restored', $stage, after: $stage->summary());
 
         return response()->json(['data' => $stage->summary() + ['position' => $stage->position, 'contacts' => 0]]);

@@ -6,9 +6,11 @@ namespace App\Domain\Tenancy\Models;
 
 use App\Domain\Billing\Enums\SubscriptionStatus;
 use App\Domain\Billing\Models\Subscription;
+use App\Domain\Crm\Services\LostReasons;
 use App\Domain\Tenancy\Enums\DateFormat;
 use App\Domain\Tenancy\Enums\TenantStatus;
 use App\Domain\Tenancy\Scopes\TenantScope;
+use App\Domain\Tenancy\TenantContext;
 use Database\Factories\TenantFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -51,6 +53,14 @@ use Illuminate\Support\Carbon;
  */
 class Tenant extends Model
 {
+    protected static function booted(): void
+    {
+        // Every workspace starts with the default lost reasons (handoff IV.3), however it was created.
+        static::created(function (Tenant $tenant): void {
+            app(TenantContext::class)->run($tenant, fn () => LostReasons::seedDefaults((string) $tenant->getKey()));
+        });
+    }
+
     /** @use HasFactory<TenantFactory> */
     use HasFactory, HasUuids, SoftDeletes;
 

@@ -69,7 +69,7 @@ final class RegisterWorkspace
                     'joined_at' => now(),
                 ]);
 
-                // The default pipeline (item 4): New, Qualified, Quote sent, Booked, Won, Lost; renamed or added to later.
+                // The default pipeline (handoff IV): New, Qualified, Quoted, Booked, Won, Lost (the default lost reasons come with the workspace).
                 foreach (CrmStage::SUGGESTED as $i => $stage) {
                     CrmStage::query()->create($stage + ['tenant_id' => $tenant->getKey(), 'position' => $i + 1]);
                 }

@@ -9,6 +9,7 @@ use App\Domain\Audit\AuditLogger;
 use App\Domain\Crm\Exceptions\StageConflict;
 use App\Domain\Crm\Models\ContactStageEvent;
 use App\Domain\Crm\Models\CrmStage;
+use App\Domain\Crm\Models\LostReason;
 use App\Domain\Developer\ApiCaller;
 use App\Domain\Growth\GrowthAccess;
 use App\Domain\Growth\Jobs\RefreshMarketingAnalytics;
@@ -29,7 +30,7 @@ use Illuminate\Validation\ValidationException;
  * or the API, goes through move():
  *  - it checks the version the screen loaded; if the stage changed since, nothing is overwritten
  *    ("This lead was updated by [name]");
- *  - Lost needs a reason when a person or the API moves it;
+ *  - Lost needs a reason from the workspace's list (or typed under Other) when a person or the API moves it;
  *  - Won needs a verified payment (Stripe, WooCommerce or an authorised person) or a system-confirmed
  *    booking; otherwise anyone who can reply marks it with a reference (3.3, A1);
  *  - it logs the change (from, to, who or what, reason, new version), which the timeline shows.
@@ -75,8 +76,12 @@ final class EnquiryStages
                 return null;
             }
 
-            if ($stage?->group === CrmStage::LOST && $reason === null && in_array($source, self::INTERACTIVE, true)) {
-                throw ValidationException::withMessages(['reason' => 'Say why this lead was lost.']);
+            // Lost always has a reason (handoff IV.3): one of the workspace's reasons, or a typed one
+            // under Other. An automation that closes a deal without one records "No reason recorded".
+            if ($stage?->group === CrmStage::LOST) {
+                $reason = in_array($source, self::INTERACTIVE, true) || $reason !== null
+                    ? LostReasons::resolve($reason, $this->context->tenantOrNull())
+                    : LostReason::NONE;
             }
             if ($stage?->group === CrmStage::WON) {
                 $this->ensureWonAllowed($lead, $proof, $reason);
@@ -85,7 +90,7 @@ final class EnquiryStages
             $now = now();
             $version = $lead->stage_version + 1;
             $lead->forceFill([
-                'stage_id' => $to, 'stage_version' => $version, 'stage_changed_at' => $now,
+                'stage_id' => $to, 'stage_version' => $version, 'stage_changed_at' => $now, 'stage_entered_estimated' => false,
                 'lost_reason' => $stage?->group === CrmStage::LOST ? $reason : null,
             ])->save();
             // The contact shows its current enquiry's stage.

@@ -175,7 +175,7 @@ final class PushNotificationsTest extends TestCase
         $this->patchJson("/api/v1/conversations/{$c->id}", ['assigned_membership_id' => $this->owner->id])->assertOk();
         $this->assertCount(1, $this->pushed);
         $this->assertSame('assigned', $this->pushed[0]['payload']['kind']);
-        $this->assertFalse(PushSubscription::query()->where('endpoint_hash', PushSubscription::hash($phone))->exists());
+        $this->assertFalse($this->tenantContext()->run($this->tenant, fn () => PushSubscription::query()->where('endpoint_hash', PushSubscription::hash($phone))->exists()));
     }
 
     public function test_the_test_notification_counts_once_tapped(): void
@@ -189,10 +189,10 @@ final class PushNotificationsTest extends TestCase
 
         $this->postJson('/api/v1/push/test/tapped', ['id' => $device['id']])->assertOk()->assertJsonPath('data.id', $device['id']);
         $this->getJson('/api/v1/push?endpoint='.urlencode($phone))->assertJsonPath('data.this_device.id', $device['id']);
-        $this->assertNotNull(PushSubscription::query()->findOrFail($device['id'])->test_tapped_at);
+        $this->assertNotNull($this->tenantContext()->run($this->tenant, fn () => PushSubscription::query()->findOrFail($device['id'])->test_tapped_at));
 
         // Turning it off on this phone.
         $this->deleteJson('/api/v1/push/subscriptions', ['endpoint' => $phone])->assertOk();
-        $this->assertSame(0, PushSubscription::query()->count());
+        $this->assertSame(0, $this->tenantContext()->run($this->tenant, fn () => PushSubscription::query()->count()));
     }
 }
