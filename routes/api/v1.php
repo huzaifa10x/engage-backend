@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\V1\ChatbotRunsController;
 use App\Http\Controllers\Api\V1\ChatbotWelcomeController;
 use App\Http\Controllers\Api\V1\Compliance\ComplianceController;
 use App\Http\Controllers\Api\V1\Conversions\ConversionsController;
+use App\Http\Controllers\Api\V1\Crm\ContactReviewController;
 use App\Http\Controllers\Api\V1\Crm\CrmController;
 use App\Http\Controllers\Api\V1\Crm\CrmSyncController;
 use App\Http\Controllers\Api\V1\Crm\EnquiryController;
@@ -511,6 +512,7 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
     Route::middleware('can:'.Permission::ContactsView->value)->group(function () {
         Route::get('crm/stages', [StageController::class, 'index'])->name('crm.stages.index');
         Route::get('crm/pipeline', [PipelineController::class, 'show'])->name('crm.pipeline.show');
+        Route::get('contacts/phone-check', [ContactReviewController::class, 'phoneCheck'])->name('contacts.phone-check');
         Route::get('contacts/{contact}/stage-history', [StageController::class, 'history'])->whereUuid('contact')->name('contacts.stage-history');
     });
     Route::middleware('can:'.Permission::ContactsUpdate->value)->group(function () {
@@ -518,6 +520,10 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
     });
     Route::middleware('can:'.Permission::SettingsManage->value)->group(function () {
         Route::put('crm/pipeline', [PipelineController::class, 'update'])->name('crm.pipeline.update');
+        // Contacts to review after the phone clean-up (handoff VIII.2).
+        Route::get('contacts/reviews', [ContactReviewController::class, 'index'])->name('contacts.reviews.index');
+        Route::post('contacts/reviews/{review}/merge', [ContactReviewController::class, 'merge'])->whereUuid('review')->name('contacts.reviews.merge');
+        Route::post('contacts/reviews/{review}/keep', [ContactReviewController::class, 'keep'])->whereUuid('review')->name('contacts.reviews.keep');
         // Settings › Contact fields: Owners and Admins (handoff VI.3).
         Route::post('contact-fields', [CrmController::class, 'storeField'])->name('contact-fields.store');
         Route::put('contact-fields/order', [CrmController::class, 'reorderFields'])->name('contact-fields.reorder');
