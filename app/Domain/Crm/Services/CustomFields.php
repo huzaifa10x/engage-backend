@@ -16,8 +16,9 @@ use Illuminate\Validation\ValidationException;
  * Custom contact fields: which types and rules a workspace's plan allows, and checking the values
  * people put into them.
  *
- *  • Every plan: text, number and date fields, up to the plan's number of fields.
- *  • Enterprise ("advanced"): also email, URL, phone, yes/no, single and multiple choice, plus
+ *  • Every plan: text, number, date, dropdown (single choice) and yes/no fields (Inbox and CRM handoff
+ *    VI.3), up to the plan's number of fields.
+ *  • Enterprise ("advanced"): also email, URL, phone and multiple choice, plus
  *    validation rules (required, minimum / maximum, length, pattern).
  *
  * Values are checked for the fields that are defined. Other keys sent through the public API
@@ -25,9 +26,9 @@ use Illuminate\Validation\ValidationException;
  */
 final class CustomFields
 {
-    public const BASIC_TYPES = ['text', 'number', 'date'];
+    public const BASIC_TYPES = ['text', 'number', 'date', 'select', 'boolean'];
 
-    public const ADVANCED_TYPES = ['email', 'url', 'phone', 'boolean', 'select', 'multi_select'];
+    public const ADVANCED_TYPES = ['email', 'url', 'phone', 'multi_select'];
 
     public const RULES = ['required', 'min', 'max', 'min_length', 'max_length', 'pattern'];
 

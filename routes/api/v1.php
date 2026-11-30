@@ -518,6 +518,11 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
     });
     Route::middleware('can:'.Permission::SettingsManage->value)->group(function () {
         Route::put('crm/pipeline', [PipelineController::class, 'update'])->name('crm.pipeline.update');
+        // Settings › Contact fields: Owners and Admins (handoff VI.3).
+        Route::post('contact-fields', [CrmController::class, 'storeField'])->name('contact-fields.store');
+        Route::put('contact-fields/order', [CrmController::class, 'reorderFields'])->name('contact-fields.reorder');
+        Route::patch('contact-fields/{field}', [CrmController::class, 'updateField'])->name('contact-fields.update');
+        Route::delete('contact-fields/{field}', [CrmController::class, 'destroyField'])->name('contact-fields.destroy');
         Route::post('crm/stages', [StageController::class, 'store'])->name('crm.stages.store');
         Route::post('crm/stages/suggested', [StageController::class, 'suggest'])->name('crm.stages.suggest');
         Route::put('crm/stages/order', [StageController::class, 'reorder'])->name('crm.stages.reorder');
@@ -530,9 +535,6 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
         Route::delete('tags/{tag}', [CrmController::class, 'destroyTag'])->name('tags.destroy');
         Route::post('contacts/bulk-tag', [CrmController::class, 'bulkTag'])->name('contacts.bulk-tag');
         Route::post('contacts/bulk-edit', [CrmController::class, 'bulkEdit'])->middleware('throttle:30,1')->name('contacts.bulk-edit');
-        Route::post('contact-fields', [CrmController::class, 'storeField'])->name('contact-fields.store');
-        Route::patch('contact-fields/{field}', [CrmController::class, 'updateField'])->name('contact-fields.update');
-        Route::delete('contact-fields/{field}', [CrmController::class, 'destroyField'])->name('contact-fields.destroy');
         Route::post('segments', [CrmController::class, 'storeSegment'])->name('segments.store');
         Route::patch('segments/{segment}', [CrmController::class, 'updateSegment'])->name('segments.update');
         Route::delete('segments/{segment}', [CrmController::class, 'destroySegment'])->name('segments.destroy');

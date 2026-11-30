@@ -38,7 +38,7 @@ final class CustomFieldsTest extends TestCase
             $this->postJson('/api/v1/contact-fields', ['label' => 'Last one'])->assertCreated();
             $this->postJson('/api/v1/contact-fields', ['label' => 'One too many'])->assertStatus(402)->assertJsonPath('error.code', 'plan_limit_reached');
             $this->getJson('/api/v1/contact-fields')->assertJsonPath('meta.limit', $limit)->assertJsonPath('meta.used', $limit)
-                ->assertJsonPath('meta.advanced', false)->assertJsonPath('meta.types', ['text', 'number', 'date']);
+                ->assertJsonPath('meta.advanced', false)->assertJsonPath('meta.types', ['text', 'number', 'date', 'select', 'boolean']);
             $this->app['auth']->forgetGuards();
         }
 
@@ -53,7 +53,9 @@ final class CustomFieldsTest extends TestCase
     public function test_extra_types_and_rules_are_for_enterprise(): void
     {
         $this->workspaceOn('growth');
-        $this->postJson('/api/v1/contact-fields', ['label' => 'Plan', 'type' => 'select', 'options' => ['Gold', 'Silver']])->assertStatus(422)->assertJsonValidationErrors('type', 'error.details.fields');
+        // Dropdown and Yes/No are on every plan (handoff VI.3); multiple choice, email, URL and phone are Enterprise.
+        $this->postJson('/api/v1/contact-fields', ['label' => 'Plan', 'type' => 'multi_select', 'options' => ['Gold', 'Silver']])->assertStatus(422)->assertJsonValidationErrors('type', 'error.details.fields');
+        $this->postJson('/api/v1/contact-fields', ['label' => 'Area', 'type' => 'select', 'options' => ['Marina', 'Deira']])->assertCreated();
         $this->postJson('/api/v1/contact-fields', ['label' => 'Code', 'rules' => ['required' => true]])->assertStatus(422)->assertJsonValidationErrors('rules', 'error.details.fields');
         $this->app['auth']->forgetGuards();
 

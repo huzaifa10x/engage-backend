@@ -14,6 +14,7 @@ use App\Domain\Crm\Models\ContactTag;
 use App\Domain\Crm\Models\Segment;
 use App\Domain\Crm\Services\CustomFields;
 use App\Domain\Crm\Services\SegmentQuery;
+use App\Domain\Crm\Services\SettingsLog;
 use App\Domain\Messaging\Enums\ConsentState;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Plans\Entitlements\EntitlementService;
@@ -38,6 +39,7 @@ final class CrmController extends Controller
         private readonly EntitlementService $entitlements,
         private readonly TenantContext $context,
         private readonly AuditLogger $audit,
+        private readonly SettingsLog $settingsLog,
     ) {}
 
     // ── Tags ───────────────────────────────────────────────────────────────────────────────
@@ -141,9 +143,18 @@ final class CrmController extends Controller
     {
         $allowance = $custom->allowance($this->context->tenant());
 
+        $fields = ContactField::query()->orderBy('position')->orderBy('label')->get();
+        // How many contacts have a value, and how many saved segments use the field (shown before delete).
+        $values = $fields->isEmpty() ? [] : (array) DB::selectOne('SELECT '.$fields->map(fn (ContactField $f, int $i) => "count(*) FILTER (WHERE coalesce(custom_fields->>:k{$i}, '') <> '') AS c{$i}")->implode(', ')
+            .' FROM contacts WHERE deleted_at IS NULL', $fields->mapWithKeys(fn (ContactField $f, int $i) => ["k{$i}" => $f->key])->all());
+        $segments = Segment::query()->get(['rules']);
+
         return response()->json([
-            'data' => ContactField::query()->orderBy('label')->get()->map(fn (ContactField $f) => $this->field($f)),
-            'meta' => $allowance + ['used' => ContactField::query()->count()],
+            'data' => $fields->map(fn (ContactField $f, int $i) => $this->field($f) + [
+                'contacts' => (int) ($values["c{$i}"] ?? 0),
+                'segments' => $segments->filter(fn (Segment $seg) => str_contains((string) json_encode($seg->rules), '"attr:'.$f->key.'"'))->count(),
+            ]),
+            'meta' => $allowance + ['used' => $fields->count(), 'last_changed' => SettingsLog::last('fields')],
         ]);
     }
 
@@ -155,7 +166,7 @@ final class CrmController extends Controller
             'options' => ['nullable', 'array', 'max:50'],
             'options.*' => ['nullable', 'string', 'max:80'],
             'rules' => ['nullable', 'array'],
-        ]);
+        ] + self::FIELD_SETTINGS);
         $tenant = $this->context->tenant();
         $type = $data['type'] ?? 'text';
         $key = trim((string) preg_replace('/[^a-z0-9]+/', '_', mb_strtolower($data['label'])), '_');
@@ -174,9 +185,11 @@ final class CrmController extends Controller
                 throw ValidationException::withMessages(['label' => "You have {$fairUse} custom fields, the fair-use ceiling of your plan. Contact support if you need more."]);
             }
 
-            return ContactField::query()->create(['key' => mb_substr($key, 0, 40), 'label' => $data['label'], 'type' => $type] + $definition);
+            return ContactField::query()->create(['key' => mb_substr($key, 0, 40), 'label' => $data['label'], 'type' => $type] + $definition
+                + $this->fieldSettings($data) + ['position' => (int) ContactField::query()->max('position') + 1]);
         });
         $this->audit->record('contact_field.created', null, after: $this->field($field), meta: ['field_id' => $field->id]);
+        $this->settingsLog->record('fields', "Added {$field->label}");
 
         return response()->json(['data' => $this->field($field)], 201);
     }
@@ -192,14 +205,25 @@ final class CrmController extends Controller
             'options' => ['sometimes', 'nullable', 'array', 'max:50'],
             'options.*' => ['nullable', 'string', 'max:80'],
             'rules' => ['sometimes', 'nullable', 'array'],
-        ]);
+            'type' => ['sometimes', Rule::in([$field->type])],   // chosen when the field is created; never changes
+        ] + self::FIELD_SETTINGS);
         $before = $this->field($field);
+        $oldOptions = $field->options ?? [];
         $definition = $custom->definition($this->context->tenant(), $field->type, [
             'options' => array_key_exists('options', $data) ? $data['options'] : $field->options,
             'rules' => array_key_exists('rules', $data) ? $data['rules'] : $field->rules,
         ]);
-        $field->forceFill(array_filter(['label' => $data['label'] ?? null]) + $definition)->save();
+        $field->forceFill(array_filter(['label' => $data['label'] ?? null]) + $definition + $this->fieldSettings($data))->save();
+        // A dropdown option that was removed is cleared from the contacts that had it.
+        $gone = array_values(array_diff($oldOptions, $field->options ?? []));
+        if ($field->type === 'select' && $gone !== []) {
+            Contact::query()->whereIn(DB::raw('custom_fields->>'.DB::getPdo()->quote($field->key)), $gone)
+                ->update(['custom_fields' => DB::raw('custom_fields - '.DB::getPdo()->quote($field->key))]);
+        }
         $this->audit->record('contact_field.updated', null, before: $before, after: $this->field($field), meta: ['field_id' => $field->id]);
+        if ($before !== $this->field($field)) {
+            $this->settingsLog->record('fields', $before['label'] !== $field->label ? "Renamed {$before['label']} to {$field->label}" : "Changed {$field->label}");
+        }
 
         return response()->json(['data' => $this->field($field)]);
     }
@@ -209,14 +233,64 @@ final class CrmController extends Controller
     {
         $this->audit->record('contact_field.deleted', null, before: $this->field($field), meta: ['field_id' => $field->id]);
         $field->delete();
+        $this->settingsLog->record('fields', "Deleted {$field->label}");
 
         return response()->json(null, 204);
+    }
+
+    /** New field order: every field id, top to bottom. */
+    public function reorderFields(Request $request): JsonResponse
+    {
+        $data = $request->validate(['ids' => ['required', 'array', 'max:500'], 'ids.*' => ['uuid']]);
+        $all = ContactField::query()->pluck('id')->all();
+        if (array_diff($all, $data['ids']) !== [] || array_diff($data['ids'], $all) !== [] || count($data['ids']) !== count(array_unique($data['ids']))) {
+            throw ValidationException::withMessages(['ids' => 'Send every field once.']);
+        }
+        DB::transaction(function () use ($data) {
+            foreach (array_values($data['ids']) as $i => $id) {
+                ContactField::query()->whereKey($id)->update(['position' => $i + 1]);
+            }
+        });
+        $this->settingsLog->record('fields', 'Changed the field order');
+
+        return $this->fields(app(CustomFields::class));
+    }
+
+    /** Group, help text, Required (shown as Missing) and Show in Inbox (handoff VI.3). */
+    private const FIELD_SETTINGS = [
+        'group' => ['sometimes', 'nullable', 'string', 'max:60'],
+        'help' => ['sometimes', 'nullable', 'string', 'max:200'],
+        'required' => ['sometimes', 'boolean'],
+        'show_in_inbox' => ['sometimes', 'boolean'],
+    ];
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function fieldSettings(array $data): array
+    {
+        $out = [];
+        foreach (['group', 'help'] as $text) {
+            if (array_key_exists($text, $data)) {
+                $value = trim((string) $data[$text]);
+                $out[$text] = $value === '' ? null : $value;
+            }
+        }
+        foreach (['required', 'show_in_inbox'] as $flag) {
+            if (array_key_exists($flag, $data)) {
+                $out[$flag] = (bool) $data[$flag];
+            }
+        }
+
+        return $out;
     }
 
     /** @return array<string, mixed> */
     private function field(ContactField $f): array
     {
-        return ['id' => $f->id, 'key' => $f->key, 'label' => $f->label, 'type' => $f->type, 'options' => $f->options, 'rules' => (object) ($f->rules ?? [])];
+        return ['id' => $f->id, 'key' => $f->key, 'label' => $f->label, 'type' => $f->type, 'options' => $f->options, 'rules' => (object) ($f->rules ?? []),
+            'group' => $f->group, 'help' => $f->help, 'required' => (bool) $f->required, 'show_in_inbox' => (bool) $f->show_in_inbox, 'position' => (int) $f->position];
     }
 
     // ── Segments ───────────────────────────────────────────────────────────────────────────
