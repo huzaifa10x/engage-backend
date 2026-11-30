@@ -108,6 +108,20 @@ final class PhoneCleanupTest extends TestCase
         $this->assertCount(0, $this->getJson('/api/v1/contacts/reviews')->json('data'));
     }
 
+    public function test_a_duplicate_with_only_a_number_can_be_merged(): void
+    {
+        $old = $this->contact('971501234567', [], '-30 days');
+        $dup = $this->contact('501234567', ['bsuid' => 'AE.1234567890'], '-1 day');   // no email: its number and WhatsApp id are its only identity
+        $this->artisan('engage:contacts:phones', ['--apply' => true])->assertSuccessful();
+
+        $this->tenantContext()->run($this->tenant, function () use ($old, $dup) {
+            $gone = Contact::withTrashed()->findOrFail($dup->id);
+            $this->assertTrue($gone->trashed());
+            $this->assertNull($gone->wa_id);
+            $this->assertSame('AE.1234567890', Contact::query()->findOrFail($old->id)->bsuid, 'the WhatsApp id moves to the kept contact');
+        });
+    }
+
     public function test_uncertain_duplicates_are_listed_and_merged_on_request(): void
     {
         $a = $this->contact('971501110001', ['name' => 'Fatima', 'email' => 'fatima@example.com'], '-10 days');

@@ -59,9 +59,14 @@ final class MergeContacts
             $this->details($keep, $drop);
 
             $this->audit->record('contact.merged', $keep, before: ['merged_contact_id' => $drop->id, 'wa_id' => $drop->wa_id, 'name' => $drop->name ?? $drop->profile_name]);
-            // The duplicate goes; its number is released so the unique-number rule holds.
-            $drop->forceFill(['wa_id' => null, 'bsuid' => null, 'parent_bsuid' => null, 'current_enquiry_id' => null])->saveQuietly();
+            // The duplicate goes. Its number and WhatsApp id are released (unique per workspace); a contact
+            // always keeps an identity, so it is marked as merged into the kept one, which can't be messaged.
+            $bsuid = $drop->bsuid;
+            $drop->forceFill(['wa_id' => null, 'bsuid' => 'merged:'.$keep->id.':'.$drop->id, 'parent_bsuid' => null, 'current_enquiry_id' => null])->saveQuietly();
             $drop->delete();
+            if ($keep->bsuid === null && $bsuid !== null && ! str_starts_with($bsuid, 'merged:')) {
+                $keep->forceFill(['bsuid' => $bsuid])->save();
+            }
         });
     }
 
