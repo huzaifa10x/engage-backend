@@ -19,6 +19,7 @@ Schedule::command('engage:retention:apply')->dailyAt('02:30')->onOneServer()->wi
 Schedule::command('engage:workspace-deletions')->hourly()->onOneServer()->withoutOverlapping();
 // Replies stuck in sending after a worker restart: queued again, or failed with Retry after 6 hours.
 Schedule::command('engage:messages:requeue-stuck')->everyFiveMinutes()->onOneServer()->withoutOverlapping();
+Schedule::command('engage:presence:sweep')->everyMinute()->onOneServer()->withoutOverlapping();
 Schedule::command('engage:inbox:wake-snoozed')->everyMinute()->onOneServer()->withoutOverlapping();
 // Safety net behind the follow-up rules: every waiting chat has the alerts of its current wait.
 Schedule::command('engage:followups:sweep')->everyFiveMinutes()->onOneServer()->withoutOverlapping();

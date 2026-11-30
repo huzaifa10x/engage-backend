@@ -46,6 +46,7 @@ use App\Http\Controllers\Api\V1\Messaging\InboxTeamController;
 use App\Http\Controllers\Api\V1\Messaging\InboxToolsController;
 use App\Http\Controllers\Api\V1\Messaging\MediaController;
 use App\Http\Controllers\Api\V1\Messaging\MessageController;
+use App\Http\Controllers\Api\V1\Messaging\PresenceController;
 use App\Http\Controllers\Api\V1\Messaging\ReplyPromiseController;
 use App\Http\Controllers\Api\V1\Messaging\ResolutionController;
 use App\Http\Controllers\Api\V1\Messaging\StartConversationController;
@@ -593,6 +594,11 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
         Route::put('inbox/teams/{team}', [InboxTeamController::class, 'update'])->whereUuid('team')->name('inbox.teams.update');
         Route::delete('inbox/teams/{team}', [InboxTeamController::class, 'destroy'])->whereUuid('team')->name('inbox.teams.destroy');
         Route::get('conversations/counts', [ConversationController::class, 'counts'])->name('conversations.counts');
+        // Available / Away (handoff II.3).
+        Route::get('me/availability', [PresenceController::class, 'show'])->name('me.availability');
+        Route::put('me/availability', [PresenceController::class, 'update'])->name('me.availability.update');
+        Route::post('me/activity', [PresenceController::class, 'activity'])->middleware('throttle:30,1')->name('me.activity');
+        Route::get('team/availability', [PresenceController::class, 'team'])->name('team.availability');
         Route::get('inbox/health', [ConversationController::class, 'health'])->name('inbox.health');
         Route::get('conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
         Route::get('conversations/{conversation}/notes', [InboxToolsController::class, 'notes'])->name('conversations.notes');

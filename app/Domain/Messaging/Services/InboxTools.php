@@ -8,15 +8,11 @@ use App\Application\Notifications\EmailPreferences;
 use App\Application\WhatsApp\NumberAccess;
 use App\Domain\Access\Permission;
 use App\Domain\Messaging\Enums\ConversationStatus;
-use App\Domain\Messaging\Events\ConversationAssigned;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\MemberNotification;
 use App\Domain\Notifications\Services\PushNotifier;
-use App\Domain\Plans\Entitlements\EntitlementService;
-use App\Domain\Plans\FeatureKey;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Models\TenantMembership;
-use App\Domain\Tenancy\TenantContext;
 use App\Domain\WhatsApp\Models\PhoneNumber;
 use App\Notifications\InboxAlertNotification;
 use Illuminate\Support\Carbon;
@@ -32,11 +28,7 @@ final class InboxTools
 {
     public const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
-    public function __construct(
-        private readonly TenantContext $context,
-        private readonly EntitlementService $entitlements,
-        private readonly NumberAccess $access,
-    ) {}
+    public function __construct(private readonly NumberAccess $access) {}
 
     /**
      * The inbox settings (tenants.settings.inbox), with defaults:
@@ -110,30 +102,12 @@ final class InboxTools
     }
 
     /**
-     * Auto-routing: an unassigned conversation that just received a customer message goes to the
-     * teammate who can reply on that number and currently has the fewest open conversations.
+     * A customer wrote, or a chatbot handed the chat to a person: automatic assignment (handoff II.3,
+     * always on). See AutoAssign.
      */
     public function route(Conversation $conversation): void
     {
-        try {
-            $tenant = $this->context->tenantOrNull();
-            if ($tenant === null || $conversation->assigned_membership_id !== null || self::settings($tenant)['routing'] !== 'round_robin'
-                || ! $this->entitlements->for($tenant)->allows(FeatureKey::AutoRouting)) {
-                return;
-            }
-            $pick = $this->pickAgent($conversation);
-            if ($pick === null) {
-                return;
-            }
-
-            $claimed = Conversation::query()->whereKey($conversation->id)->whereNull('assigned_membership_id')->update(['assigned_membership_id' => $pick->id]);
-            if ($claimed === 1) {
-                ConversationAssigned::dispatch((string) $conversation->tenant_id, (string) $conversation->id, (string) $conversation->phone_number_id, null, $pick->id);
-                $this->notify($pick, 'assigned', 'A new conversation was assigned to you', $conversation->contact?->displayName(), "/inbox?c={$conversation->id}", email: true);
-            }
-        } catch (Throwable $e) {
-            Log::warning('Auto-routing failed', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
-        }
+        app(AutoAssign::class)->onCustomerMessage($conversation);
     }
 
     /**
@@ -175,7 +149,7 @@ final class InboxTools
     }
 
     /** In-app notification (the bell), optionally with an email copy. */
-    public function notify(TenantMembership $member, string $type, string $title, ?string $body, string $url, bool $email = false): void
+    public function notify(TenantMembership $member, string $type, string $title, ?string $body, string $url, bool $email = false, ?string $pushTitle = null): void
     {
         try {
             MemberNotification::query()->create([
@@ -183,7 +157,7 @@ final class InboxTools
                 'body' => $body !== null ? mb_substr($body, 0, 300) : null, 'url' => $url,
             ]);
             // The same notice on their phones (if they turned notifications on and want this kind).
-            app(PushNotifier::class)->toMember($member, $type, $title, $body, $url);
+            app(PushNotifier::class)->toMember($member, $type, $pushTitle ?? $title, $pushTitle !== null ? null : $body, $url);
             $user = $email ? $member->user()->first() : null;
             if ($user !== null) {
                 $user->notify(new InboxAlertNotification($title, $body !== null ? mb_substr($body, 0, 300) : null, config('engage.frontend_url').$url, EmailPreferences::forInboxType($type)));

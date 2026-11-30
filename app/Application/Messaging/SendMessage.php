@@ -14,6 +14,7 @@ use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\Media;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\AutoAssign;
 use App\Domain\Messaging\Services\ConversationTracker;
 use App\Domain\Messaging\Services\MessagingLimits;
 use App\Domain\Messaging\Services\ReplyPromise;
@@ -166,7 +167,7 @@ final class SendMessage
             $this->conversations->apply($message);
 
             if ($sender !== null && $conversation->assigned_membership_id === null && $origin === MessageOrigin::Agent) {
-                $conversation->forceFill(['assigned_membership_id' => $sender->id])->save(); // first responder owns the chat
+                AutoAssign::claim($conversation, $sender); // first reply claims (handoff II.3); notes never do
             }
 
             return $message;

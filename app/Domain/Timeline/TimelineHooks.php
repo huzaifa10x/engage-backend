@@ -15,6 +15,7 @@ use App\Domain\Messaging\Models\ConsentEvent;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\AssignmentReason;
 use App\Domain\Messaging\Services\ConsentService;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Timeline\Jobs\RecordTimeline;
@@ -132,7 +133,8 @@ final class TimelineHooks
     private static function conversation(Conversation $c): void
     {
         if ($c->wasChanged('assigned_membership_id')) {
-            self::capture('assigned', ['contact_id' => $c->contact_id, 'conversation_id' => $c->id, 'to' => $c->assigned_membership_id]);
+            self::capture('assigned', ['contact_id' => $c->contact_id, 'conversation_id' => $c->id, 'to' => $c->assigned_membership_id]
+                + (AssignmentReason::current() ?? []));
         }
         if ($c->wasChanged('status')) {
             self::capture('status', ['contact_id' => $c->contact_id, 'conversation_id' => $c->id, 'closed' => $c->status->value === 'closed']);
@@ -291,9 +293,13 @@ final class TimelineHooks
     {
         $to = $p['to'];
         $name = $to !== null ? DB::table('tenant_memberships')->join('users', 'users.id', '=', 'tenant_memberships.user_id')->where('tenant_memberships.id', $to)->value('users.name') : null;
-        Timeline::record($p['contact_id'], 'conversation.assigned', null, 'conversation', $p['conversation_id'], ['to_membership_id' => $to, 'to_name' => $name]);
-        // The enquiry's owner follows who has the chat.
-        DB::table('enquiries')->where('id', self::currentEnquiry($p['contact_id']))->update(['owner_membership_id' => $to]);
+        // With the reason (handoff II.3): contact owner, available agent, became available, first reply, reassigned by …
+        Timeline::record($p['contact_id'], 'conversation.assigned', null, 'conversation', $p['conversation_id'],
+            array_filter(['to_membership_id' => $to, 'to_name' => $name, 'reason' => $p['reason'] ?? null, 'by' => $p['by'] ?? null], fn ($v) => $v !== null) + ['to_membership_id' => $to]);
+        // The deal owner is its own field (handoff XI.3): set by the first assignment, never moved by covering a chat.
+        if ($to !== null) {
+            DB::table('enquiries')->where('id', self::currentEnquiry($p['contact_id']))->whereNull('owner_membership_id')->update(['owner_membership_id' => $to]);
+        }
     }
 
     /** @param array<string, mixed> $p */

@@ -7,6 +7,7 @@ namespace Tests\Feature\Messaging;
 use App\Application\WhatsApp\NumberAccess;
 use App\Domain\Access\SystemRole;
 use App\Domain\Messaging\Models\Conversation;
+use App\Domain\Messaging\Models\MemberNotification;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Models\TenantMembership;
 use App\Domain\WhatsApp\Enums\PhoneNumberStatus;
@@ -145,18 +146,22 @@ final class InboxToolsTest extends TestCase
         $this->putJson('/api/v1/tenant/auto-reply', ['enabled' => true, 'message' => 'We are closed right now and will reply when we open.', 'when' => 'outside_hours'])->assertOk();
         $this->travelTo(now('Asia/Dubai')->next('Tuesday')->setTime(10, 0));
         $this->getJson('/api/v1/tenant/inbox-settings')->assertJsonPath('data.open_now', true);
+        // Automatic assignment goes to agents who are Available and active (handoff II.3).
+        $active = fn (TenantMembership $m) => $this->tenantContext()->run($this->tenant, fn () => TenantMembership::query()->whereKey($m->id)->update(['last_active_at' => now()]));
+        $active($this->owner);
         $first = $this->inbound('971501110001');
         Http::assertNotSent(fn (Request $r) => str_contains((string) ($r['text']['body'] ?? ''), 'closed right now'));
 
         // Routing: each new conversation goes to whoever can reply on that number and has the fewest open ones.
         $agent = $this->agentWithNumberAccess();
+        $active($agent);
         $second = $this->inbound('971501110002');
         $third = $this->inbound('971501110003');
         $assigned = fn (Conversation $c) => $this->tenantContext()->run($this->tenant, fn () => Conversation::query()->find($c->id)?->assigned_membership_id);
         $this->assertSame($this->owner->id, $assigned($first));     // only the owner existed then
         $this->assertSame($agent->id, $assigned($second));          // the agent had none
         $this->assertContains($assigned($third), [$this->owner->id, $agent->id]);
-        Notification::assertSentTo($agent->user()->first(), InboxAlertNotification::class);
+        $this->assertTrue($this->tenantContext()->run($this->tenant, fn () => MemberNotification::query()->where('membership_id', $agent->id)->where('type', 'assigned')->exists()));
 
         $this->travelTo(now('Asia/Dubai')->next('Saturday')->setTime(11, 0));
         $this->getJson('/api/v1/tenant/inbox-settings')->assertJsonPath('data.open_now', false);

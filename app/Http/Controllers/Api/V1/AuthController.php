@@ -9,6 +9,8 @@ use App\Application\Identity\LoginVerification;
 use App\Application\Tenancy\RegisterWorkspace;
 use App\Domain\Audit\AuditLogger;
 use App\Domain\Identity\Models\User;
+use App\Domain\Tenancy\Models\TenantMembership;
+use App\Domain\Tenancy\TenantContext;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\LoginRequest;
 use App\Http\Requests\Api\V1\RegisterRequest;
@@ -325,6 +327,12 @@ final class AuthController extends Controller
 
     public function logout(Request $request): Response
     {
+        // Signing out makes the agent unavailable for new chats (handoff II.3).
+        $userId = $request->user()?->getKey() ?? Auth::guard('web')->id();
+        if ($userId !== null) {
+            app(TenantContext::class)->bypass(fn () => TenantMembership::query()->where('user_id', $userId)->where('availability', 'available')
+                ->update(['availability' => 'away', 'away_reason' => 'signed_out', 'availability_changed_at' => now()]));
+        }
         Auth::guard('web')->logout();
 
         if ($request->hasSession()) {

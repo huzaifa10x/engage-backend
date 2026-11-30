@@ -18,6 +18,7 @@ use App\Domain\Messaging\Jobs\SendReadReceipt;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\InboxTeam;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\AssignmentReason;
 use App\Domain\Messaging\Services\InboxCounts;
 use App\Domain\Messaging\Services\InboxHealth;
 use App\Domain\Messaging\Services\InboxTools;
@@ -409,7 +410,11 @@ final class ConversationController extends Controller
         if (array_key_exists('assigned_team_id', $data)) {
             $conversation->assigned_team_id = $data['assigned_team_id'];
         }
-        $conversation->save();
+        // History says who moved it (handoff II.3): "taken by Aisha", "reassigned by Muhammad".
+        $mover = $this->membership()->user()->value('name');
+        $reason = ! $conversation->isDirty('assigned_membership_id') ? null
+            : ($conversation->assigned_membership_id === null ? 'unassigned' : ($conversation->assigned_membership_id === $this->membership()->id ? 'taken' : 'reassigned'));
+        $reason === null ? $conversation->save() : AssignmentReason::with($reason, fn () => $conversation->save(), is_string($mover) ? $mover : null);
         if ($alertsFromNow ?? false) {
             ReplyState::alertsFromNow($conversation);
         }
