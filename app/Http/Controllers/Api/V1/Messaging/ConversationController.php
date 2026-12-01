@@ -10,6 +10,7 @@ use App\Domain\Audit\AuditLogger;
 use App\Domain\Automation\FollowUps;
 use App\Domain\Automation\Scheduler;
 use App\Domain\Chatbots\Services\Chatbots;
+use App\Domain\Crm\Models\CrmStage;
 use App\Domain\Crm\Services\ActiveDeal;
 use App\Domain\Feedback\FeedbackRequests;
 use App\Domain\Messaging\Enums\ConversationStatus;
@@ -64,7 +65,8 @@ final class ConversationController extends Controller
             'state' => ['nullable', Rule::in(['needs_reply', 'waiting'])],
             'after_hours' => ['nullable', 'boolean'],
             // Inbox 3.5 filters: the WhatsApp window, an open follow-up on the contact, a tag.
-            'window' => ['nullable', Rule::in(['open', 'closed', 'closing'])],
+            // closing = under 6 hours, as on desktop (handoff II); closing_2h = the Action Centre's "Window under 2h".
+            'window' => ['nullable', Rule::in(['open', 'closed', 'closing', 'closing_2h'])],
             'followup' => ['nullable', 'boolean'],
             'tag' => ['nullable', 'string', 'max:40'],
             // Inbox 3.5 sort. Without it the list keeps its cursor pages, newest first.
@@ -96,7 +98,8 @@ final class ConversationController extends Controller
             ->when($request->boolean('after_hours'), fn ($q) => $q->where('reply_state', ReplyState::NEEDS_REPLY)->where('after_hours', true))
             ->when(($data['window'] ?? null) === 'open', fn ($q) => $q->where('window_expires_at', '>', now()))
             // Closing within 2 hours (Action Centre): still a free reply, but not for long.
-            ->when(($data['window'] ?? null) === 'closing', fn ($q) => $q->where('window_expires_at', '>', now())->where('window_expires_at', '<=', now()->addHours(2)))
+            ->when(($data['window'] ?? null) === 'closing', fn ($q) => $q->where('window_expires_at', '>', now())->where('window_expires_at', '<=', now()->addHours(6)))
+            ->when(($data['window'] ?? null) === 'closing_2h', fn ($q) => $q->where('window_expires_at', '>', now())->where('window_expires_at', '<=', now()->addHours(2)))
             ->when(($data['window'] ?? null) === 'closed', fn ($q) => $q->where(fn ($w) => $w->whereNull('window_expires_at')->orWhere('window_expires_at', '<=', now())))
             ->when($request->boolean('followup'), fn ($q) => $q->whereExists(fn ($e) => $e->selectRaw('1')->from('next_steps')
                 ->whereColumn('next_steps.contact_id', 'conversations.contact_id')->whereNull('next_steps.done_at')->whereNull('next_steps.cancelled_at')))
@@ -191,6 +194,25 @@ final class ConversationController extends Controller
             'open' => $g->count(),
         ])->all());
         ContactResource::recordFor($request)->preload($rows->pluck('contact')->filter());
+
+        // The stage each row shows (handoff II, phone brief A): the chat's active deal from the workspace's
+        // own stages (pinned if still open, otherwise the open deal updated last), else "Returning customer"
+        // when the contact has a Won deal, else nothing. No lifecycle label.
+        $stages = CrmStage::query()->get()->keyBy('id');
+        $closed = $stages->filter(fn (CrmStage $s) => $s->group !== CrmStage::OPEN)->keys()->all();
+        $won = $stages->filter(fn (CrmStage $s) => $s->group === CrmStage::WON)->keys()->all();
+        $deals = $ids->isEmpty() ? collect() : DB::table('enquiries')->whereIn('contact_id', $ids)->orderByDesc('updated_at')
+            ->get(['id', 'contact_id', 'stage_id'])->groupBy('contact_id');
+        $out = [];
+        foreach ($rows as $chat) {
+            $list = $deals[$chat->contact_id] ?? collect();
+            $open = $list->filter(fn ($d) => $d->stage_id === null || ! in_array($d->stage_id, $closed, true));
+            $active = $open->firstWhere('id', $chat->getAttribute('pinned_enquiry_id')) ?? $open->first();
+            $stage = $active !== null && $active->stage_id !== null ? $stages[$active->stage_id] ?? null : null;
+            $out[$chat->id] = $stage !== null ? ['name' => $stage->name, 'color' => $stage->color, 'returning' => false]
+                : ($active === null && $list->contains(fn ($d) => in_array($d->stage_id, $won, true)) ? ['name' => 'Returning customer', 'color' => 'good', 'returning' => true] : null);
+        }
+        $request->attributes->set('inbox.row_stage', $out);
     }
 
     /**
@@ -207,6 +229,9 @@ final class ConversationController extends Controller
             'needs_reply_mine' => $c['needs_reply_mine'],
             'after_hours' => $c['after_hours'],
             'unassigned' => $c['unassigned'],
+            'mine' => $c['mine'],
+            'all' => $c['all'],
+            'snoozed' => $c['snoozed'],
         ]]);
     }
 

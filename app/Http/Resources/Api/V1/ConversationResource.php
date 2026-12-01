@@ -70,6 +70,7 @@ final class ConversationResource extends JsonResource
             'last_message_by' => $this->lastSender($request),
             // The contact's earliest open next step and how many are overdue (the card's follow-up chip).
             'next_step' => $this->nextStep($request),
+            'row_stage' => $this->when(is_array($request->attributes->get('inbox.row_stage')), fn () => $request->attributes->get('inbox.row_stage')[$this->id] ?? null),
             'unread_count' => $this->unread_count,
             'last_message_at' => $this->last_message_at?->toIso8601String(),
             'last_message_preview' => $this->getAttribute('last_message_preview'),

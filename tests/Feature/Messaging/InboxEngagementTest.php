@@ -180,8 +180,8 @@ final class InboxEngagementTest extends TestCase
         $this->assertTrue(BusinessHours::isOpen($t, null, $dubai('2026-11-05 10:00')));
         $this->assertFalse(BusinessHours::isOpen($t, null, $dubai('2026-11-07 10:00')), 'Saturday off');
         $this->assertFalse(BusinessHours::isOpen($t, null, $dubai('2026-12-02 10:00')), 'National Day');
-        $this->assertSame('Monday at 9:00', BusinessHours::nextOpenLabel($t, null, $dubai('2026-11-06 19:00')));
-        $this->assertSame('Thursday at 9:00', BusinessHours::nextOpenLabel($t, null, $dubai('2026-12-01 20:00')), 'National Day (Wednesday) is skipped');
+        $this->assertSame('on Monday 9 Nov at 09:00', BusinessHours::nextOpenLabel($t, null, $dubai('2026-11-06 19:00')));
+        $this->assertSame('on Thursday 3 Dec at 09:00', BusinessHours::nextOpenLabel($t, null, $dubai('2026-12-01 20:00')), 'National Day (Wednesday) is skipped');
         // Friday 17:00 → Monday 10:00 = 1 h Friday + 1 h Monday.
         $this->assertSame(7200, BusinessHours::seconds($t, null, $dubai('2026-11-06 17:00'), $dubai('2026-11-09 10:00')));
 
@@ -195,7 +195,9 @@ final class InboxEngagementTest extends TestCase
         $t = $this->tenantContext()->bypass(fn () => $this->tenant->refresh());
         $this->assertTrue(BusinessHours::isOpen($t, $this->number->id, $dubai('2026-11-08 20:00')), 'Sunday evening open on this number');
         $this->assertFalse(BusinessHours::isOpen($t, null, $dubai('2026-11-08 20:00')));
-        $this->assertSame([['date' => '2026-12-02', 'name' => 'National Day']], $this->getJson('/api/v1/tenant/inbox-settings')->json('data.holidays'));
+        // A one-date holiday (older settings) reads as a one-day closure with from and to dates.
+        $this->assertSame([['date' => '2026-12-02', 'from' => '2026-12-02', 'to' => '2026-12-02', 'name' => 'National Day', 'closed' => true, 'open_from' => null, 'open_to' => null]],
+            $this->getJson('/api/v1/tenant/inbox-settings')->json('data.holidays'));
     }
 
     public function test_the_after_hours_flow_answers_once_per_closed_period_and_never_during_opening_hours(): void
@@ -230,7 +232,7 @@ final class InboxEngagementTest extends TestCase
         $this->travelTo(Carbon::parse('2026-11-06 20:00', 'Asia/Dubai'));
         $this->customer('Back again', '971500000009');
         $this->assertCount(2, $this->sent);
-        $this->assertStringContainsString('back Monday at 9:00', (string) ($this->sent[1]['interactive']['body']['text'] ?? ''));
+        $this->assertStringContainsString('back on Monday 9 Nov at 09:00', (string) ($this->sent[1]['interactive']['body']['text'] ?? ''));
     }
 
     public function test_reply_before_window_closes_is_flagged(): void

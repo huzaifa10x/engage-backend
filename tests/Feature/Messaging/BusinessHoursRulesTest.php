@@ -6,7 +6,6 @@ namespace Tests\Feature\Messaging;
 
 use App\Domain\Access\SystemRole;
 use App\Domain\Messaging\Enums\MessageOrigin;
-use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\MemberNotification;
 use App\Domain\Messaging\Models\Message;
