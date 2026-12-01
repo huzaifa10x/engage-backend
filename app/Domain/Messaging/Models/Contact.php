@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -140,6 +141,9 @@ class Contact extends Model
             if ($this->marketing_opted_out) {
                 return 'Opted out of marketing';
             }
+            if ($numberId !== null && $state !== ConsentState::OptedIn && $this->customerOfAnotherNumber($numberId)) {
+                return 'Customer of another number';
+            }
             if ($optedInOnly && $state !== ConsentState::OptedIn) {
                 return 'No consent record (this campaign sends only to opted-in contacts)';
             }
@@ -167,6 +171,14 @@ class Contact extends Model
     public function isOptedOut(?string $numberId = null): bool
     {
         return ContactConsents::stateFor($this, $numberId) === ConsentState::OptedOut;
+    }
+
+    /** Chats with another of the workspace's numbers and never with this one. */
+    public function customerOfAnotherNumber(string $numberId): bool
+    {
+        $numbers = DB::table('conversations')->where('contact_id', $this->id)->distinct()->pluck('phone_number_id')->map(fn ($v) => (string) $v)->all();
+
+        return $numbers !== [] && ! in_array($numberId, $numbers, true);
     }
 
     /** @var array<string, string>|null phone number id → consent state, loaded once */

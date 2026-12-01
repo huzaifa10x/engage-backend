@@ -601,6 +601,8 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
         Route::put('me/availability', [PresenceController::class, 'update'])->name('me.availability.update');
         Route::post('me/activity', [PresenceController::class, 'activity'])->middleware('throttle:30,1')->name('me.activity');
         Route::get('team/availability', [PresenceController::class, 'team'])->name('team.availability');
+        Route::post('me/crm-usage', [PresenceController::class, 'usage'])->middleware('throttle:60,1')->name('me.crm-usage');
+        Route::get('analytics/pilot-measures', [PresenceController::class, 'pilotMeasures'])->name('analytics.pilot-measures');
         Route::get('inbox/health', [ConversationController::class, 'health'])->name('inbox.health');
         Route::get('conversations/{conversation}', [ConversationController::class, 'show'])->name('conversations.show');
         Route::get('conversations/{conversation}/notes', [InboxToolsController::class, 'notes'])->name('conversations.notes');

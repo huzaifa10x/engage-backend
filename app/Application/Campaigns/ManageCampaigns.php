@@ -444,7 +444,13 @@ final class ManageCampaigns
             $unknown = $withNumber()->whereRaw("{$state[0]} = ?", [...$state[1], ConsentState::Unknown->value])->where('marketing_opted_out', false)->count();
             $consent = ['opted_in' => $optedIn, 'unknown' => $unknown, 'opted_out' => $excluded['opted_out'] + $excluded['stopped_marketing']];
             $excluded['no_consent_record'] = $optedInOnly ? $unknown : 0;
-            $excluded['frequency_cap'] = max(0, $matched - $eligible - $excluded['no_number'] - $excluded['opted_out'] - $excluded['stopped_marketing'] - $excluded['no_consent_record']);
+            // Customers of another of your numbers, who never opted in to this one (handoff VI.2).
+            if ($numberId !== null) {
+                [$sql, $b] = self::otherNumberSql($numberId);
+                $excluded['other_number'] = $withNumber()->whereRaw("{$state[0]} <> ?", [...$state[1], ConsentState::OptedOut->value])
+                    ->where('marketing_opted_out', false)->whereRaw($sql, $b)->count();
+            }
+            $excluded['frequency_cap'] = max(0, $matched - $eligible - $excluded['no_number'] - $excluded['opted_out'] - $excluded['stopped_marketing'] - $excluded['no_consent_record'] - ($excluded['other_number'] ?? 0));
         }
 
         return ['matched' => $matched, 'eligible' => $eligible, 'excluded' => $excluded, 'consent' => $consent];
@@ -512,6 +518,20 @@ final class ManageCampaigns
     }
 
     /**
+     * A customer of another of your WhatsApp numbers: chats there, never here, and no opt-in for this
+     * number. Left out of this number's marketing (handoff VI.2: consent belongs to the number).
+     *
+     * @return array{0: string, 1: list<string>}
+     */
+    public static function otherNumberSql(string $numberId): array
+    {
+        return ["(EXISTS (SELECT 1 FROM conversations v WHERE v.contact_id = contacts.id AND v.phone_number_id <> ?)
+            AND NOT EXISTS (SELECT 1 FROM conversations v WHERE v.contact_id = contacts.id AND v.phone_number_id = ?)
+            AND NOT EXISTS (SELECT 1 FROM contact_consents cc WHERE cc.contact_id = contacts.id AND cc.phone_number_id = ? AND cc.state = 'opted_in'))",
+            [$numberId, $numberId, $numberId]];
+    }
+
+    /**
      * The contact's consent for one number (no record for it: unknown; no record for any number yet:
      * the contact's own state), or the contact's summary without a number.
      *
@@ -544,6 +564,10 @@ final class ManageCampaigns
             [$state, $bindings] = $this->consentSql($numberId);
             $query->whereRaw($state.($optedInOnly ? ' = ?' : ' <> ?'), [...$bindings, $optedInOnly ? ConsentState::OptedIn->value : ConsentState::OptedOut->value])
                 ->where('marketing_opted_out', false);
+            if ($numberId !== null) {
+                [$sql, $b] = self::otherNumberSql($numberId);
+                $query->whereRaw("NOT ({$sql})", $b);
+            }
 
             $cap = ComplianceSettings::for($this->context->tenant())->marketingFrequencyCap;
             if ($cap > 0) {
