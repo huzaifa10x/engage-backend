@@ -54,7 +54,8 @@ final class ActiveDeal
                 'pinned' => $deal->id === $conversation->getAttribute('pinned_enquiry_id'),
             ],
             'open_deals' => self::open((string) $conversation->contact_id)->count(),
-            'returning_customer' => $deal === null && self::returningCustomer((string) $conversation->contact_id),
+            // Shown next to the name whenever the contact has a Won deal (handoff III.3).
+            'returning_customer' => self::returningCustomer((string) $conversation->contact_id),
         ];
     }
 }

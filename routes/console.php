@@ -21,6 +21,7 @@ Schedule::command('engage:workspace-deletions')->hourly()->onOneServer()->withou
 Schedule::command('engage:messages:requeue-stuck')->everyFiveMinutes()->onOneServer()->withoutOverlapping();
 Schedule::command('engage:presence:sweep')->everyMinute()->onOneServer()->withoutOverlapping();
 Schedule::command('engage:inbox:release-held')->everyMinute()->onOneServer()->withoutOverlapping();
+Schedule::command('engage:followups:remind')->everyMinute()->onOneServer()->withoutOverlapping();
 Schedule::command('engage:inbox:wake-snoozed')->everyMinute()->onOneServer()->withoutOverlapping();
 // Safety net behind the follow-up rules: every waiting chat has the alerts of its current wait.
 Schedule::command('engage:followups:sweep')->everyFiveMinutes()->onOneServer()->withoutOverlapping();

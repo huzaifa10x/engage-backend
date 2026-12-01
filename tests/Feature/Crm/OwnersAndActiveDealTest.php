@@ -79,7 +79,7 @@ final class OwnersAndActiveDealTest extends TestCase
 
         // The pinned deal is Won: the panel falls back to the other open deal; "Returning customer" needs no open deal.
         $this->tenantContext()->run($this->tenant, fn () => $a->forceFill(['stage_id' => $stages['Won']])->save());
-        $this->getJson("/api/v1/conversations/{$chat->id}")->assertJsonPath('data.deal.active_deal.id', $b->id)->assertJsonPath('data.deal.returning_customer', false);
+        $this->getJson("/api/v1/conversations/{$chat->id}")->assertJsonPath('data.deal.active_deal.id', $b->id)->assertJsonPath('data.deal.returning_customer', true);
         $this->tenantContext()->run($this->tenant, fn () => $b->forceFill(['stage_id' => $stages['Lost']])->save());
         $this->getJson("/api/v1/conversations/{$chat->id}")->assertJsonPath('data.deal.active_deal', null)->assertJsonPath('data.deal.returning_customer', true);
 

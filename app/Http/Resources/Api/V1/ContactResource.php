@@ -55,7 +55,7 @@ final class ContactResource extends JsonResource
             'stage_changed_at' => $this->stage_changed_at?->toIso8601String(),
             'consent_state' => $this->consent_state->value,
             // Marketing consent per WhatsApp number: "Marketing consent · Desert Drive Rentals" (handoff VI.2).
-            'consents' => $this->when($request->routeIs('*contacts.show') || $request->boolean('with_consents'), fn () => ContactConsents::list($this->resource)),
+            'consents' => $this->when($request->routeIs('*contacts.show', '*conversations.show') || $request->boolean('with_consents'), fn () => ContactConsents::list($this->resource)),
             'opted_out_at' => $this->opted_out_at?->toIso8601String(),
             // The Subscribe / Unsubscribe question is waiting for an answer since then.
             'consent_requested_at' => $this->consent_requested_at?->toIso8601String(),
