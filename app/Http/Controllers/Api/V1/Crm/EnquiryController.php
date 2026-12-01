@@ -187,12 +187,16 @@ final class EnquiryController extends Controller
         $rows = $bucket($which)->when($which === 'done', fn ($q) => $q->orderByDesc('done_at'), fn ($q) => $q->orderBy('due_at'))->limit(100)->get();
         $names = $this->names();
         $contacts = Contact::query()->withTrashed()->whereIn('id', $rows->pluck('contact_id')->unique())->get()->keyBy('id');
-        $chats = DB::table('conversations')->whereIn('contact_id', $rows->pluck('contact_id')->unique())->where('status', 'open')
-            ->orderByDesc('last_message_at')->get(['id', 'contact_id'])->unique('contact_id')->pluck('id', 'contact_id');
+        $chatRows = DB::table('conversations')->whereIn('contact_id', $rows->pluck('contact_id')->unique())->where('status', 'open')
+            ->orderByDesc('last_message_at')->get(['id', 'contact_id', 'window_expires_at'])->unique('contact_id')->keyBy('contact_id');
+        $chats = $chatRows->map(fn ($r) => $r->id);
+        // Opening a follow-up whose window closed selects the template picker (handoff V.2).
+        $closed = $chatRows->map(fn ($r) => $r->window_expires_at === null || Carbon::parse($r->window_expires_at)->isPast());
 
         return response()->json(['data' => $rows->map(fn (NextStep $s) => $s->summary($names) + [
             'contact' => ($c = $contacts[$s->contact_id] ?? null) ? ['id' => $c->id, 'name' => $c->displayName(), 'deleted' => $c->trashed()] : null,
             'chat_id' => $chats[$s->contact_id] ?? null,
+            'window_closed' => (bool) ($closed[$s->contact_id] ?? false),
         ])->values(), 'meta' => [
             'counts' => collect(['overdue', 'today', 'upcoming', 'done'])->mapWithKeys(fn ($b) => [$b => $bucket($b)->count()]),
             'everyone' => $everyone,

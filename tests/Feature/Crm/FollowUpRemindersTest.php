@@ -61,7 +61,7 @@ final class FollowUpRemindersTest extends TestCase
         $this->assertCount(1, $r, 'one reminder');
         $this->assertSame('Follow-up due: Call about the Patrol · Khalid', $r[0]->title);
         $this->assertSame('Window closed, template needed.', $r[0]->body);
-        $this->assertSame("/inbox?c={$chat->id}&template=1", $r[0]->url);
+        $this->assertSame("/inbox?c={$chat->id}&compose=template", $r[0]->url);
 
         // Rescheduled: reminded again at the new time. Done: never again.
         $this->tenantContext()->run($this->tenant, fn () => $step->forceFill(['due_at' => now()->addMinutes(10)])->save());

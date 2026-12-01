@@ -48,7 +48,7 @@ final class RemindFollowUps extends Command
                     $name = Contact::query()->find($step->contact_id)?->displayName() ?? 'A customer';
                     $chat = Conversation::query()->where('contact_id', $step->contact_id)->orderByDesc('last_message_at')->first();
                     $closed = $chat !== null && ! $chat->isWindowOpen();
-                    $url = $chat === null ? '/next-steps' : "/inbox?c={$chat->id}".($closed ? '&template=1' : '');
+                    $url = $chat === null ? '/next-steps' : "/inbox?c={$chat->id}".($closed ? '&compose=template' : '');
                     $tools->notify($member, 'followup_due', "Follow-up due: {$step->title} · {$name}",
                         $closed ? 'Window closed, template needed.' : null, $url);
                     $sent++;
