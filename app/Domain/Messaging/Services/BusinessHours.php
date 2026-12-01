@@ -32,7 +32,7 @@ final class BusinessHours
     /**
      * The week for a number: its own hours when set, otherwise the workspace's.
      *
-     * @return array<string, array{open: bool, from: string, to: string}>
+     * @return array<string, array{open: bool, from: string, to: string, from2: ?string, to2: ?string}>
      */
     public static function week(?Tenant $tenant, ?string $numberId = null): array
     {
@@ -49,10 +49,20 @@ final class BusinessHours
         return InboxTools::settings($tenant)['business_hours']['enabled'];
     }
 
-    /** @return list<string> Y-m-d */
-    public static function holidays(?Tenant $tenant): array
+    /**
+     * The holiday or special hours that cover this date (local), if any.
+     *
+     * @return array{date: string, from: string, to: string, name: string, closed: bool, open_from: ?string, open_to: ?string}|null
+     */
+    public static function special(?Tenant $tenant, string $date): ?array
     {
-        return array_column(InboxTools::settings($tenant)['holidays'], 'date');
+        foreach (InboxTools::settings($tenant)['holidays'] as $h) {
+            if ($date >= $h['from'] && $date <= $h['to']) {
+                return $h;
+            }
+        }
+
+        return null;
     }
 
     public static function isOpen(?Tenant $tenant, ?string $numberId = null, ?Carbon $at = null): bool
@@ -61,9 +71,13 @@ final class BusinessHours
             return true;
         }
         $local = ($at ?? now())->copy()->setTimezone(self::timezone($tenant));
-        [$from, $to] = self::interval($tenant, $numberId, $local) ?? [null, null];
+        foreach (self::spans($tenant, $numberId, $local) as [$from, $to]) {
+            if ($local->gte($from) && $local->lt($to)) {
+                return true;
+            }
+        }
 
-        return $from !== null && $local->gte($from) && $local->lt($to);
+        return false;
     }
 
     /** The next time the team is open (now when open); null when hours are off or no day is open. */
@@ -75,22 +89,17 @@ final class BusinessHours
         $local = ($at ?? now())->copy()->setTimezone(self::timezone($tenant));
         for ($i = 0; $i < self::SCAN_DAYS; $i++) {
             $day = $local->copy()->startOfDay()->addDays($i);
-            $span = self::interval($tenant, $numberId, $day);
-            if ($span === null) {
-                continue;
-            }
-            if ($i === 0 && $local->lt($span[1])) {
-                return $local->gte($span[0]) ? $local : $span[0];
-            }
-            if ($i > 0) {
-                return $span[0];
+            foreach (self::spans($tenant, $numberId, $day) as [$from, $to]) {
+                if ($local->lt($to)) {
+                    return $local->gte($from) ? $local : $from;
+                }
             }
         }
 
         return null;
     }
 
-    /** "today at 9:00", "tomorrow at 9:00", "Sunday at 9:00", "Sunday 12 April at 9:00" — for the after-hours reply. */
+    /** "today at 09:00", "tomorrow at 09:00", "on Friday 4 Dec at 09:00": for the away message ({opens_at}). */
     public static function nextOpenLabel(?Tenant $tenant, ?string $numberId = null, ?Carbon $at = null): string
     {
         $next = self::nextOpen($tenant, $numberId, $at);
@@ -99,13 +108,13 @@ final class BusinessHours
         }
         $now = ($at ?? now())->copy()->setTimezone(self::timezone($tenant));
         $days = (int) $now->copy()->startOfDay()->diffInDays($next->copy()->startOfDay());
-        $time = $next->format('G:i');
+        $time = $next->format('H:i');
 
+        // "tomorrow at 09:00", "on Friday 4 Dec at 09:00" (handoff II.5).
         return match (true) {
             $days === 0 => "today at {$time}",
             $days === 1 => "tomorrow at {$time}",
-            $days < 7 => $next->format('l')." at {$time}",
-            default => $next->format('l j F')." at {$time}",
+            default => 'on '.$next->format('l j M')." at {$time}",
         };
     }
 
@@ -126,14 +135,12 @@ final class BusinessHours
         $b = $to->copy()->setTimezone($tz);
         $total = 0;
         for ($day = $a->copy()->startOfDay(), $i = 0; $day->lte($b) && $i < 400; $day->addDay(), $i++) {
-            $span = self::interval($tenant, $numberId, $day);
-            if ($span === null) {
-                continue;
-            }
-            $start = $span[0]->max($a);
-            $end = $span[1]->min($b);
-            if ($end->gt($start)) {
-                $total += (int) $start->diffInSeconds($end, true);
+            foreach (self::spans($tenant, $numberId, $day) as [$from, $to]) {
+                $start = $from->max($a);
+                $end = $to->min($b);
+                if ($end->gt($start)) {
+                    $total += (int) $start->diffInSeconds($end, true);
+                }
             }
         }
 
@@ -153,14 +160,17 @@ final class BusinessHours
         $cursor = $from->copy()->setTimezone($tz);
         $left = $seconds;
         for ($i = 0; $i < 400; $i++) {
-            $span = self::interval($tenant, $numberId, $cursor->copy()->startOfDay());
-            if ($span !== null && $cursor->lt($span[1])) {
-                $start = $cursor->max($span[0]);
-                $room = (int) $start->diffInSeconds($span[1], true);
+            foreach (self::spans($tenant, $numberId, $cursor->copy()->startOfDay()) as [$from, $to]) {
+                if ($cursor->gte($to)) {
+                    continue;
+                }
+                $start = $cursor->max($from);
+                $room = (int) $start->diffInSeconds($to, true);
                 if ($room >= $left) {
                     return $start->copy()->addSeconds($left)->utc();
                 }
                 $left -= $room;
+                $cursor = $to->copy();
             }
             $cursor = $cursor->copy()->startOfDay()->addDay();
         }
@@ -169,22 +179,48 @@ final class BusinessHours
     }
 
     /**
-     * That day's opening interval in local time, or null when closed all day (day off, holiday).
+     * That day's opening ranges in local time, in order: none when closed all day (day off, holiday),
+     * one, or two with a break (split shifts). Special hours replace the week on their dates.
      *
-     * @return array{0: Carbon, 1: Carbon}|null
+     * @return list<array{0: Carbon, 1: Carbon}>
      */
-    private static function interval(?Tenant $tenant, ?string $numberId, Carbon $local): ?array
+    public static function spans(?Tenant $tenant, ?string $numberId, Carbon $local): array
     {
-        if (in_array($local->toDateString(), self::holidays($tenant), true)) {
-            return null;
+        $at = fn (string $hm) => $local->copy()->setTime(...array_map('intval', explode(':', $hm)));
+        $special = self::special($tenant, $local->toDateString());
+        if ($special !== null) {
+            return $special['closed'] || $special['open_from'] === null || $special['open_to'] === null || $special['open_from'] >= $special['open_to']
+                ? [] : [[$at($special['open_from']), $at($special['open_to'])]];
         }
         $d = self::week($tenant, $numberId)[InboxTools::DAYS[$local->dayOfWeekIso - 1]] ?? null;
         if ($d === null || ! $d['open'] || $d['from'] >= $d['to']) {
-            return null;
+            return [];
         }
-        [$fh, $fm] = array_map('intval', explode(':', $d['from']));
-        [$th, $tm] = array_map('intval', explode(':', $d['to']));
+        $out = [[$at($d['from']), $at($d['to'])]];
+        if (($d['from2'] ?? null) !== null && ($d['to2'] ?? null) !== null && $d['from2'] >= $d['to'] && $d['from2'] < $d['to2']) {
+            $out[] = [$at($d['from2']), $at($d['to2'])];
+        }
 
-        return [$local->copy()->setTime($fh, $fm), $local->copy()->setTime($th, $tm)];
+        return $out;
+    }
+
+    /** "09:00–13:00, 16:00–21:00" style summary of the week, for {hours} in the away message. */
+    public static function hoursLine(?Tenant $tenant, ?string $numberId = null): string
+    {
+        $week = self::week($tenant, $numberId);
+        $label = fn (array $d) => ! $d['open'] ? 'closed' : $d['from'].'–'.$d['to'].(($d['from2'] ?? null) !== null && ($d['to2'] ?? null) !== null ? ', '.$d['from2'].'–'.$d['to2'] : '');
+        $names = ['mon' => 'Mon', 'tue' => 'Tue', 'wed' => 'Wed', 'thu' => 'Thu', 'fri' => 'Fri', 'sat' => 'Sat', 'sun' => 'Sun'];
+        $groups = [];
+        foreach (InboxTools::DAYS as $day) {
+            $l = $label($week[$day]);
+            $last = array_key_last($groups);
+            if ($last !== null && $groups[$last]['label'] === $l) {
+                $groups[$last]['to'] = $day;
+            } else {
+                $groups[] = ['from' => $day, 'to' => $day, 'label' => $l];
+            }
+        }
+
+        return implode(', ', array_map(fn ($g) => ($g['from'] === $g['to'] ? $names[$g['from']] : $names[$g['from']].'–'.$names[$g['to']]).' '.$g['label'], $groups));
     }
 }

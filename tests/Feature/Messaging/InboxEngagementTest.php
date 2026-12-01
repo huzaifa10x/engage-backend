@@ -212,7 +212,7 @@ final class InboxEngagementTest extends TestCase
         $this->travelTo(Carbon::parse('2026-11-05 21:00', 'Asia/Dubai'));
         $this->customer('Hi, are you there?', '971500000009');
         $this->assertCount(1, $this->sent);
-        $this->assertStringContainsString('back tomorrow at 9:00', (string) ($this->sent[0]['interactive']['body']['text'] ?? ''));
+        $this->assertStringContainsString('back tomorrow at 09:00', (string) ($this->sent[0]['interactive']['body']['text'] ?? ''));
         $c = $this->conversation('971500000009');
         $chat = $this->getJson("/api/v1/conversations/{$c->id}")->json('data');
         $this->assertSame('needs_reply', $chat['state']);

@@ -30,7 +30,12 @@ final class MessageResource extends JsonResource
             'direction' => $this->direction,
             'origin' => $this->origin->value,
             // What sent an automatic message: "consent" (the opt-in / opt-out confirmation), else null.
-            'automation' => $this->origin->value === 'automation' && str_starts_with((string) $this->idempotency_key, 'consent-') ? 'consent' : null,
+            // The business-hours away message is shown as "Away message · sent automatically" (handoff II.5).
+            'automation' => $this->origin->value !== 'automation' ? null : match (true) {
+                str_starts_with((string) $this->idempotency_key, 'consent-') => 'consent',
+                str_starts_with((string) $this->idempotency_key, 'away:') => 'away',
+                default => null,
+            },
             'type' => $this->type,
             'status' => $this->status->value,
             'body' => $clean,

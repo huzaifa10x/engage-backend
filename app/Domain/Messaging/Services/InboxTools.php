@@ -28,6 +28,8 @@ final class InboxTools
 {
     public const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
+    public const AWAY_TEXT = 'Thanks for your message, {first_name}. We’re closed right now and will reply {opens_at}. Our hours are {hours} (UAE time).';
+
     public function __construct(private readonly NumberAccess $access) {}
 
     /**
@@ -38,7 +40,7 @@ final class InboxTools
      *  reply_target_minutes  first-response target for "answered within target" (business hours)
      *  window_warning_minutes  "Reply before window closes" this long before the 24 h window ends
      *
-     * @return array{business_hours: array{enabled: bool, days: array<string, array{open: bool, from: string, to: string}>}, number_hours: array<string, array<string, array{open: bool, from: string, to: string}>>, holidays: list<array{date: string, name: string}>, routing: string, timezone: string, reply_target_minutes: int, reply_warn_minutes: int, window_warning_minutes: int}
+     * @return array{business_hours: array{enabled: bool, days: array<string, array{open: bool, from: string, to: string, from2: ?string, to2: ?string}>}, number_hours: array<string, array<string, array{open: bool, from: string, to: string, from2: ?string, to2: ?string}>>, holidays: list<array{date: string, from: string, to: string, name: string, closed: bool, open_from: ?string, open_to: ?string}>, routing: string, timezone: string, reply_target_minutes: int, reply_warn_minutes: int, window_warning_minutes: int, away: array{enabled: bool, text: string}, outside_hours: string, alert_membership_id: ?string}
      */
     public static function settings(?Tenant $tenant): array
     {
@@ -49,14 +51,29 @@ final class InboxTools
                 $numberHours[$numberId] = self::week(['days' => $week]);
             }
         }
+        // Holidays and special hours (handoff II.5): name, from and to dates, and either closed or one
+        // time range (e.g. Ramadan). They replace the weekly hours on those dates. A stored single
+        // "date" (older settings) is a one-day closure.
         $holidays = [];
+        $isDate = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1;
         foreach ((array) ($stored['holidays'] ?? []) as $h) {
-            $date = is_array($h) ? ($h['date'] ?? null) : null;
-            if (is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1) {
-                $holidays[] = ['date' => $date, 'name' => mb_substr((string) ($h['name'] ?? ''), 0, 60)];
+            if (! is_array($h)) {
+                continue;
             }
+            $from = $h['from'] ?? $h['date'] ?? null;
+            $to = $h['to'] ?? $from;
+            if (! $isDate($from) || ! $isDate($to) || $to < $from) {
+                continue;
+            }
+            $closed = (bool) ($h['closed'] ?? true);
+            $holidays[] = [
+                'date' => $from, 'from' => $from, 'to' => $to, 'name' => mb_substr((string) ($h['name'] ?? ''), 0, 60), 'closed' => $closed,
+                'open_from' => $closed ? null : self::clock($h['open_from'] ?? null, '09:00'),
+                'open_to' => $closed ? null : self::clock($h['open_to'] ?? null, '18:00'),
+            ];
         }
-        usort($holidays, fn (array $a, array $b) => strcmp($a['date'], $b['date']));
+        usort($holidays, fn (array $a, array $b) => strcmp($a['from'], $b['from']));
+        $away = (array) ($stored['away'] ?? []);
 
         return [
             'business_hours' => ['enabled' => (bool) ($stored['business_hours']['enabled'] ?? false), 'days' => self::week((array) ($stored['business_hours'] ?? []))],
@@ -68,12 +85,21 @@ final class InboxTools
             // The Needs reply timer: grey until this, amber until the target, red after it.
             'reply_warn_minutes' => max(0, min(1440, (int) ($stored['reply_warn_minutes'] ?? 5))),
             'window_warning_minutes' => max(15, min(720, (int) ($stored['window_warning_minutes'] ?? 120))),
+            // Away message (handoff II.5): once per customer per closed period, never counts as a reply.
+            'away' => [
+                'enabled' => (bool) ($away['enabled'] ?? true),
+                'text' => trim((string) ($away['text'] ?? '')) !== '' ? (string) $away['text'] : self::AWAY_TEXT,
+            ],
+            // New chats outside hours: hold until opening (default) or keep assigning to anyone Available.
+            'outside_hours' => ($stored['outside_hours'] ?? 'hold') === 'available' ? 'available' : 'hold',
+            // Who gets the "window closes before you open" alert (nobody: the label still shows).
+            'alert_membership_id' => is_string($stored['alert_membership_id'] ?? null) ? $stored['alert_membership_id'] : null,
         ];
     }
 
     /**
      * @param  array<string, mixed>  $stored  ['days' => [...]]
-     * @return array<string, array{open: bool, from: string, to: string}>
+     * @return array<string, array{open: bool, from: string, to: string, from2: ?string, to2: ?string}>
      */
     private static function week(array $stored): array
     {
@@ -84,6 +110,9 @@ final class InboxTools
                 'open' => (bool) ($d['open'] ?? ! in_array($day, ['sat', 'sun'], true)),
                 'from' => self::clock($d['from'] ?? null, '09:00'),
                 'to' => self::clock($d['to'] ?? null, '18:00'),
+                // An optional second range: a break, for split shifts (09:00–13:00 and 16:00–21:00).
+                'from2' => isset($d['from2']) && is_string($d['from2']) && $d['from2'] !== '' ? self::clock($d['from2'], '16:00') : null,
+                'to2' => isset($d['to2']) && is_string($d['to2']) && $d['to2'] !== '' ? self::clock($d['to2'], '21:00') : null,
             ];
         }
 

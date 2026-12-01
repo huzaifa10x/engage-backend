@@ -63,6 +63,10 @@ final class AutoReply
         if ($settings['when'] === 'outside_hours' && InboxTools::isOpen($tenant, null, $inbound->getAttribute('phone_number_id'))) {
             return; // the team is at work: a person will answer
         }
+        // Closed with the business-hours away message on: that message answers, never two.
+        if (BusinessHours::enabled($tenant) && ! InboxTools::isOpen($tenant, null, $inbound->getAttribute('phone_number_id')) && InboxTools::settings($tenant)['away']['enabled']) {
+            return;
+        }
         // "STOP" / "START" already get their own confirmation.
         if ($this->consent->intentFor($inbound, BotInput::textFor($inbound)) !== null) {
             return;

@@ -179,6 +179,9 @@ final class MessageRecorder
             } elseif ($bot) {
                 RunChatbot::dispatch($message->id)->afterCommit();
             } else {
+                if ($conversation !== null) {
+                    app(AfterHours::class)->onCustomerMessage($message, $conversation);   // closed: hold, away message, window alert
+                }
                 app(AutoReply::class)->handle($message, $contact);
                 if ($conversation !== null) {
                     app(InboxTools::class)->route($conversation);

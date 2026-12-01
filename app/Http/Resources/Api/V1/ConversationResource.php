@@ -12,6 +12,7 @@ use App\Domain\Chatbots\Services\Chatbots;
 use App\Domain\Crm\Models\NextStep;
 use App\Domain\Messaging\Enums\ConversationStatus;
 use App\Domain\Messaging\Models\Conversation;
+use App\Domain\Messaging\Services\AfterHours;
 use App\Domain\Messaging\Services\InboxTools;
 use App\Domain\Messaging\Services\ReplyPromise;
 use App\Domain\Messaging\Services\ReplyState;
@@ -60,6 +61,9 @@ final class ConversationResource extends JsonResource
             'intro_preview' => $this->when($this->resource->offsetExists('intro_preview'), fn () => $this->resource->getAttribute('intro_preview')),
             'deal' => $this->when($this->resource->offsetExists('deal'), fn () => $this->resource->getAttribute('deal')),
             'pinned_enquiry_id' => $this->resource->getAttribute('pinned_enquiry_id'),
+            // Business hours (handoff II.5): held until opening, and "Closes before you open".
+            'held_until' => $this->resource->getAttribute('held_until')?->toIso8601String(),
+            'closes_before_open' => AfterHours::closesBeforeOpen($this->resource),
             // Closed: who resolved it, when and why (3.5).
             'resolution' => $this->status === ConversationStatus::Closed ? (($r = Resolutions::current((string) $this->id)) !== null ? Resolutions::present($r, self::memberNames($request)) : null) : null,
             // Who wrote the last message, for the card's "You:", "Auto:", "Sara:" prefix (3.5).

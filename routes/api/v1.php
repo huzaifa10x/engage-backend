@@ -273,6 +273,8 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
     });
 
     Route::get('tenant/inbox-settings', [InboxToolsController::class, 'inboxSettings'])->name('tenant.inbox-settings');
+    Route::get('tenant/inbox-settings/check', [InboxToolsController::class, 'checkTime'])->name('tenant.inbox-settings.check');
+    Route::get('inbox/hours-status', [InboxToolsController::class, 'hoursStatus'])->name('inbox.hours-status');
     Route::get('tenant/feedback', [FeedbackController::class, 'show'])->middleware('can:'.Permission::SettingsView->value)->name('tenant.feedback');
     Route::put('tenant/feedback', [FeedbackController::class, 'update'])->middleware('can:'.Permission::SettingsManage->value)->name('tenant.feedback.update');
     Route::get('analytics/feedback', [FeedbackController::class, 'report'])->middleware('can:'.Permission::AnalyticsView->value)->name('analytics.feedback');

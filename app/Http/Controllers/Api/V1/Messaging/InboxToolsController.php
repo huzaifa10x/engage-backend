@@ -8,15 +8,18 @@ use App\Application\WhatsApp\NumberAccess;
 use App\Domain\Audit\AuditLogger;
 use App\Domain\Automation\Scheduler;
 use App\Domain\Crm\Models\CrmStage;
+use App\Domain\Crm\Services\SettingsLog;
 use App\Domain\Messaging\Enums\ConversationStatus;
 use App\Domain\Messaging\Models\CannedResponse;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\ConversationNote;
 use App\Domain\Messaging\Models\MemberNotification;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\AfterHours;
 use App\Domain\Messaging\Services\BusinessHours;
 use App\Domain\Messaging\Services\InboxCounts;
 use App\Domain\Messaging\Services\InboxTools;
+use App\Domain\Messaging\Services\ReplyState;
 use App\Domain\Plans\Entitlements\EntitlementService;
 use App\Domain\Plans\FeatureKey;
 use App\Domain\Tenancy\Models\TenantMembership;
@@ -160,6 +163,7 @@ final class InboxToolsController extends Controller
         $set = $this->entitlements->for($tenant);
 
         return response()->json(['data' => InboxTools::settings($tenant) + [
+            'last_changed' => SettingsLog::last('hours'),
             'open_now' => InboxTools::isOpen($tenant),
             // "We're back tomorrow at 9:00": what the after-hours reply says right now ({{business.next_open}}).
             'next_open' => BusinessHours::enabled($tenant) ? BusinessHours::nextOpenLabel($tenant) : null,
@@ -176,6 +180,9 @@ final class InboxToolsController extends Controller
             'business_hours.days.*.open' => ['required', 'boolean'],
             'business_hours.days.*.from' => ['required', 'date_format:H:i'],
             'business_hours.days.*.to' => ['required', 'date_format:H:i'],
+            // An optional second range per day: a break, for split shifts.
+            'business_hours.days.*.from2' => ['nullable', 'date_format:H:i'],
+            'business_hours.days.*.to2' => ['nullable', 'date_format:H:i'],
             'routing' => ['sometimes', 'in:manual,round_robin'],
             // Different hours for some numbers (phone number id → week); holidays; reply targets.
             'number_hours' => ['sometimes', 'array', 'max:50'],
@@ -183,9 +190,22 @@ final class InboxToolsController extends Controller
             'number_hours.*.*.open' => ['required', 'boolean'],
             'number_hours.*.*.from' => ['required', 'date_format:H:i'],
             'number_hours.*.*.to' => ['required', 'date_format:H:i'],
+            'number_hours.*.*.from2' => ['nullable', 'date_format:H:i'],
+            'number_hours.*.*.to2' => ['nullable', 'date_format:H:i'],
+            // Holidays and special hours: from and to dates, closed or one time range (handoff II.5).
             'holidays' => ['sometimes', 'array', 'max:100'],
-            'holidays.*.date' => ['required', 'date_format:Y-m-d'],
+            'holidays.*.date' => ['required_without:holidays.*.from', 'nullable', 'date_format:Y-m-d'],
+            'holidays.*.from' => ['required_without:holidays.*.date', 'nullable', 'date_format:Y-m-d'],
+            'holidays.*.to' => ['nullable', 'date_format:Y-m-d'],
             'holidays.*.name' => ['nullable', 'string', 'max:60'],
+            'holidays.*.closed' => ['sometimes', 'boolean'],
+            'holidays.*.open_from' => ['nullable', 'date_format:H:i'],
+            'holidays.*.open_to' => ['nullable', 'date_format:H:i'],
+            'away' => ['sometimes', 'array'],
+            'away.enabled' => ['required_with:away', 'boolean'],
+            'away.text' => ['nullable', 'string', 'max:1000'],
+            'outside_hours' => ['sometimes', 'in:hold,available'],
+            'alert_membership_id' => ['sometimes', 'nullable', 'uuid'],
             'reply_target_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
             'reply_warn_minutes' => ['sometimes', 'integer', 'min:0', 'max:1440'],
             'window_warning_minutes' => ['sometimes', 'integer', 'min:15', 'max:720'],
@@ -199,6 +219,10 @@ final class InboxToolsController extends Controller
                     throw ValidationException::withMessages(["number_hours.{$numberId}.{$day}.to" => 'Closing time must be after opening time.']);
                 }
             }
+        }
+        $this->checkRanges($data);
+        if (isset($data['alert_membership_id']) && ! TenantMembership::query()->active()->whereKey($data['alert_membership_id'])->exists()) {
+            throw ValidationException::withMessages(['alert_membership_id' => 'Choose a teammate in this workspace.']);
         }
         if (isset($data['number_hours']) || isset($data['holidays'])) {
             $this->entitlements->ensureEnabled($this->context->tenant(), FeatureKey::BusinessHours);
@@ -222,8 +246,102 @@ final class InboxToolsController extends Controller
         $settings['inbox'] = array_merge($before, $data);
         $tenant->forceFill(['settings' => $settings])->save();
         $this->audit->record('tenant.inbox_settings_updated', $tenant, before: $before, after: $data);
+        if (array_intersect(array_keys($data), ['business_hours', 'number_hours', 'holidays', 'away', 'outside_hours', 'alert_membership_id']) !== []) {
+            app(SettingsLog::class)->record('hours', 'Changed business hours');
+        }
 
         return $this->inboxSettings();
+    }
+
+    /**
+     * Closing after opening; a break comes after the first range and closes after it opens; special
+     * hours end on or after they start. Past midnight isn't supported.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function checkRanges(array $data): void
+    {
+        $weeks = [];
+        if (isset($data['business_hours']['days'])) {
+            $weeks['business_hours.days'] = $data['business_hours']['days'];
+        }
+        foreach ((array) ($data['number_hours'] ?? []) as $id => $week) {
+            $weeks["number_hours.{$id}"] = $week;
+        }
+        foreach ($weeks as $path => $week) {
+            foreach ((array) $week as $day => $h) {
+                $from2 = $h['from2'] ?? null;
+                $to2 = $h['to2'] ?? null;
+                if (($from2 === null) !== ($to2 === null)) {
+                    throw ValidationException::withMessages(["{$path}.{$day}.to2" => 'Give both times of the second range, or neither.']);
+                }
+                if ($h['open'] && $from2 !== null && ($from2 < $h['to'] || $from2 >= $to2)) {
+                    throw ValidationException::withMessages(["{$path}.{$day}.from2" => 'The second range starts after the first one ends and closes after it opens.']);
+                }
+            }
+        }
+        foreach ((array) ($data['holidays'] ?? []) as $i => $h) {
+            $from = $h['from'] ?? $h['date'] ?? null;
+            if (isset($h['to']) && $from !== null && $h['to'] < $from) {
+                throw ValidationException::withMessages(["holidays.{$i}.to" => 'The last day is on or after the first day.']);
+            }
+            if (! ($h['closed'] ?? true) && (($h['open_from'] ?? null) === null || ($h['open_to'] ?? null) === null || $h['open_from'] >= $h['open_to'])) {
+                throw ValidationException::withMessages(["holidays.{$i}.open_to" => 'Give the opening and closing time, closing after opening.']);
+            }
+        }
+    }
+
+    /**
+     * The line above the Inbox while closed (handoff II.5): "Closed · UAE National Day · opens on
+     * Friday 4 Dec at 09:00 · away message on · 2 waiting · 1 window closes before you open". Open:
+     * nothing is shown.
+     */
+    public function hoursStatus(Request $request): JsonResponse
+    {
+        $tenant = $this->context->tenant();
+        $number = $request->query('phone_number_id');
+        $number = is_string($number) && $number !== '' ? $number : null;
+        $settings = InboxTools::settings($tenant);
+        $open = ! BusinessHours::enabled($tenant) || BusinessHours::isOpen($tenant, $number);
+        if ($open) {
+            return response()->json(['data' => ['open' => true]]);
+        }
+        $membership = $this->context->membership() ?? abort(403);
+        $held = $this->access->scopeChats(Conversation::query(), $membership)->where('status', ConversationStatus::Open->value)
+            ->whereNotNull('held_until')->where('reply_state', ReplyState::NEEDS_REPLY)->when($number, fn ($q, $id) => $q->where('phone_number_id', $id));
+        $local = now()->setTimezone(BusinessHours::timezone($tenant));
+        $special = BusinessHours::special($tenant, $local->toDateString());
+
+        return response()->json(['data' => [
+            'open' => false,
+            'special' => $special !== null && $special['name'] !== '' ? $special['name'] : null,
+            'opens_at' => BusinessHours::nextOpen($tenant, $number)?->toIso8601String(),
+            'opens_label' => BusinessHours::nextOpenLabel($tenant, $number),
+            'away_on' => $settings['away']['enabled'],
+            'waiting' => (clone $held)->count(),
+            'closes_before_open' => (clone $held)->whereColumn('window_expires_at', '<', 'held_until')->count(),
+        ]]);
+    }
+
+    /** Settings › Business hours › Check a time: open or closed, the exact away message, when the chat would be assigned, and whether its window survives. */
+    public function checkTime(Request $request): JsonResponse
+    {
+        $data = $request->validate(['at' => ['required', 'date'], 'phone_number_id' => ['nullable', 'uuid']]);
+        $tenant = $this->context->tenant();
+        $at = Carbon::parse($data['at'])->utc();
+        $number = $data['phone_number_id'] ?? null;
+        $settings = InboxTools::settings($tenant);
+        $open = ! BusinessHours::enabled($tenant) || BusinessHours::isOpen($tenant, $number, $at);
+        $next = $open ? $at : BusinessHours::nextOpen($tenant, $number, $at);
+
+        return response()->json(['data' => [
+            'open' => $open,
+            'away_message' => ! $open && $settings['away']['enabled'] ? AfterHours::render($settings['away']['text'], $tenant, $number, null, $at) : null,
+            'assigned_at' => $settings['outside_hours'] === 'available' ? $at->toIso8601String() : $next?->toIso8601String(),
+            'opens_label' => $open ? null : BusinessHours::nextOpenLabel($tenant, $number, $at),
+            // A customer writing then keeps their window for 24 hours: does it last until opening?
+            'window_survives' => $next !== null && $at->copy()->addHours(24)->gte($next),
+        ]]);
     }
 
     // ── Notifications (the bell) ───────────────────────────────────────────────────────────

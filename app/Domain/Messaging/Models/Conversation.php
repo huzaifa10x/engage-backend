@@ -58,7 +58,7 @@ class Conversation extends Model
     protected $fillable = [
         'tenant_id', 'phone_number_id', 'contact_id', 'status', 'assigned_membership_id', 'assigned_team_id', 'unread_count', 'last_message_at',
         'last_message_preview', 'last_message_direction', 'last_inbound_at', 'window_expires_at', 'closed_at',
-        'reply_state', 'needs_reply_since', 'reply_due_at', 'after_hours', 'ad_lead', 'opened_at',
+        'reply_state', 'needs_reply_since', 'reply_due_at', 'after_hours', 'ad_lead', 'opened_at', 'held_until', 'away_sent_for', 'window_alert_sent_at', 'pinned_enquiry_id',
     ];
 
     protected function casts(): array
@@ -75,6 +75,9 @@ class Conversation extends Model
             'reply_due_at' => 'datetime',
             'opened_at' => 'datetime',
             'after_hours' => 'boolean',
+            'held_until' => 'datetime',
+            'away_sent_for' => 'datetime',
+            'window_alert_sent_at' => 'datetime',
             'ad_lead' => 'boolean',
             'auto_reply_enabled' => 'boolean',
             'closed_at' => 'datetime',
