@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\V1\Messaging;
 use App\Application\Messaging\ManageContacts;
 use App\Application\WhatsApp\NumberAccess;
 use App\Domain\Chatbots\Services\Chatbots;
+use App\Domain\Crm\Models\CrmStage;
 use App\Domain\Crm\Models\Segment;
 use App\Domain\Crm\Services\ContactRecord;
 use App\Domain\Crm\Services\SegmentQuery;
@@ -17,6 +18,7 @@ use App\Domain\Messaging\Services\ConsentAutoReply;
 use App\Domain\Messaging\Services\ConsentService;
 use App\Domain\Tenancy\Models\TenantMembership;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Timeline\Enquiry;
 use App\Domain\WhatsApp\Models\PhoneNumber;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\ContactResource;
@@ -24,6 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -149,6 +152,10 @@ final class ContactController extends Controller
             'subscriber' => (int) ($by['subscriber'] ?? 0), 'lead' => (int) ($by['lead'] ?? 0), 'opportunity' => (int) ($by['opportunity'] ?? 0),
             'customer' => (int) ($by['customer'] ?? 0), 'other' => (int) ($by['other'] ?? 0),
             'duplicates' => $dupes,
+            // The Contacts & CRM header: "17 contacts · 7 open deals · 4 open follow-ups".
+            'open_deals' => Enquiry::query()->live()->where(fn ($q) => $q->whereNull('stage_id')
+                ->orWhereIn('stage_id', CrmStage::query()->where('group', CrmStage::OPEN)->select('id')))->count(),
+            'open_follow_ups' => DB::table('next_steps')->whereNull('done_at')->whereNull('cancelled_at')->count(),
         ]]);
     }
 

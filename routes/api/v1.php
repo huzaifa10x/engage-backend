@@ -547,6 +547,7 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
         Route::post('segments', [CrmController::class, 'storeSegment'])->name('segments.store');
         Route::patch('segments/{segment}', [CrmController::class, 'updateSegment'])->name('segments.update');
         Route::delete('segments/{segment}', [CrmController::class, 'destroySegment'])->name('segments.destroy');
+        Route::post('segments/{segment}/follow-ups', [CrmController::class, 'segmentFollowUps'])->middleware('throttle:10,1')->name('segments.follow-ups');
     });
     Route::post('contacts/import', [CrmController::class, 'import'])
         ->middleware(['can:'.Permission::ContactsImport->value, 'throttle:20,1'])->name('contacts.import');

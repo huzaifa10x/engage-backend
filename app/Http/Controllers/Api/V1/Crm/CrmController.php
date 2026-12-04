@@ -11,6 +11,8 @@ use App\Domain\Access\PhoneVisibility;
 use App\Domain\Audit\AuditLogger;
 use App\Domain\Crm\Models\ContactField;
 use App\Domain\Crm\Models\ContactTag;
+use App\Domain\Crm\Models\CrmStage;
+use App\Domain\Crm\Models\NextStep;
 use App\Domain\Crm\Models\Segment;
 use App\Domain\Crm\Services\CustomFields;
 use App\Domain\Crm\Services\SegmentQuery;
@@ -20,6 +22,7 @@ use App\Domain\Messaging\Models\Contact;
 use App\Domain\Plans\Entitlements\EntitlementService;
 use App\Domain\Plans\FeatureKey;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Timeline\Enquiry;
 use App\Domain\Timeline\Timeline;
 use App\Http\Controllers\Controller;
 use Illuminate\Database\Eloquent\Builder;
@@ -332,6 +335,45 @@ final class CrmController extends Controller
         return response()->json(null, 204);
     }
 
+    /**
+     * Segments › Follow-up list (prototype): one follow-up per contact in the segment, assigned to the
+     * contact owner (no owner: the person creating it) unless one teammate is chosen, linked to the
+     * contact's active deal. Contacts who already have an open follow-up can be skipped.
+     */
+    public function segmentFollowUps(Request $request, Segment $segment): JsonResponse
+    {
+        $data = $request->validate([
+            'title' => ['required', 'string', 'max:160'],
+            'due_at' => ['required', 'date'],
+            'assigned_membership_id' => ['nullable', 'uuid', Rule::exists('tenant_memberships', 'id')->where('tenant_id', $this->context->tenant()->id)],
+            'skip_existing' => ['nullable', 'boolean'],
+        ]);
+        $me = $this->context->membership()?->id;
+        $contacts = $this->segments->apply(Contact::query(), $segment->match, $segment->rules)->limit(2000)->get(['id', 'owner_membership_id']);
+        $busy = ($data['skip_existing'] ?? true)
+            ? NextStep::query()->whereIn('contact_id', $contacts->pluck('id'))->open()->pluck('contact_id')->flip() : collect();
+        $closed = CrmStage::query()->whereIn('group', [CrmStage::WON, CrmStage::LOST])->pluck('id');
+        $deals = Enquiry::query()->whereIn('contact_id', $contacts->pluck('id'))->where(fn ($q) => $q->whereNull('stage_id')->orWhereNotIn('stage_id', $closed))
+            ->orderByDesc('updated_at')->get(['id', 'contact_id'])->unique('contact_id')->pluck('id', 'contact_id');
+        $created = 0;
+        DB::transaction(function () use ($contacts, $busy, $deals, $data, $me, &$created) {
+            foreach ($contacts as $c) {
+                if ($busy->has($c->id)) {
+                    continue;
+                }
+                $step = NextStep::query()->create([
+                    'contact_id' => $c->id, 'enquiry_id' => $deals[$c->id] ?? null, 'type' => 'message', 'title' => $data['title'], 'due_at' => Carbon::parse($data['due_at']),
+                    'assigned_membership_id' => $data['assigned_membership_id'] ?? $c->owner_membership_id ?? $me, 'created_by_membership_id' => $me,
+                ]);
+                Timeline::record($c->id, 'next_step.added', null, 'next_step', $step->id, ['type' => 'message', 'type_label' => 'Message', 'title' => $step->title, 'due_at' => $step->due_at->toIso8601String()], enquiryId: $step->enquiry_id);
+                $created++;
+            }
+        });
+        $this->audit->record('segment.follow_ups', null, meta: ['segment' => $segment->name, 'created' => $created]);
+
+        return response()->json(['data' => ['created' => $created, 'skipped' => $contacts->count() - $created]]);
+    }
+
     /** Live "who fits / who may be messaged" for a rule being edited or an audience being chosen. */
     public function previewSegment(Request $request): JsonResponse
     {
@@ -495,6 +537,14 @@ final class CrmController extends Controller
             'match' => $segment->match,
             'rules' => $segment->rules,
             'updated_at' => $segment->updated_at?->toIso8601String(),
+            'created_at' => $segment->created_at?->toIso8601String(),
+            // The Segments list (prototype): who made it, when it was last used for a campaign, and what is scheduled.
+            'created_by' => $segment->created_by_membership_id === null ? null : DB::table('tenant_memberships')->join('users', 'users.id', '=', 'tenant_memberships.user_id')
+                ->where('tenant_memberships.id', $segment->created_by_membership_id)->value('users.name'),
+            'last_used_at' => ($used = DB::table('campaigns')->where('segment_id', $segment->id)->whereIn('status', ['sending', 'completed'])->max(DB::raw('coalesce(started_at, created_at)')))
+                ? Carbon::parse((string) $used)->toIso8601String() : null,
+            'scheduled_at' => ($next = DB::table('campaigns')->where('segment_id', $segment->id)->where('status', 'scheduled')->min('scheduled_at'))
+                ? Carbon::parse((string) $next)->toIso8601String() : null,
         ] + ($withCounts ? ['counts' => $this->counts($segment->match, $segment->rules)] : []);
     }
 }

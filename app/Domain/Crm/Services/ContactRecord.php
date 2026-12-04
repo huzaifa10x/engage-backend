@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
  */
 final class ContactRecord
 {
-    /** @var array<string, array{stages: Collection<int, object>, resolution: ?object, last_human: ?string, chat?: ?object}> facts loaded for a page of contacts at once */
+    /** @var array<string, array{stages: Collection<int, object>, resolution: ?object, last_human: ?string, chat?: ?object, next?: ?object}> facts loaded for a page of contacts at once */
     private array $facts = [];
 
     private ?int $firstOpen = null;
@@ -266,15 +266,18 @@ final class ContactRecord
             return;
         }
         $stages = DB::table('enquiries')->leftJoin('crm_stages', 'crm_stages.id', '=', 'enquiries.stage_id')
-            ->whereIn('enquiries.contact_id', $ids)->get(['enquiries.contact_id', 'enquiries.value', 'crm_stages.group', 'crm_stages.position'])->groupBy('contact_id');
-        $chats = DB::table('conversations')->whereIn('contact_id', $ids)->selectRaw('DISTINCT ON (contact_id) contact_id, id, status, reply_state, window_expires_at, snoozed_until, last_message_at')
+            ->whereIn('enquiries.contact_id', $ids)->get(['enquiries.contact_id', 'enquiries.id', 'enquiries.title', 'enquiries.value', 'enquiries.updated_at', 'enquiries.stage_changed_at',
+                'enquiries.stage_id', 'crm_stages.name', 'crm_stages.color', 'crm_stages.group', 'crm_stages.position'])->groupBy('contact_id');
+        $chats = DB::table('conversations')->whereIn('contact_id', $ids)->selectRaw('DISTINCT ON (contact_id) contact_id, id, status, reply_state, window_expires_at, snoozed_until, last_message_at, pinned_enquiry_id')
             ->orderBy('contact_id')->orderByRaw('last_message_at DESC NULLS LAST')->get()->keyBy('contact_id');
         $resolutions = DB::table('conversation_resolutions')->whereIn('contact_id', $ids)
             ->selectRaw('DISTINCT ON (contact_id) contact_id, reason, reopened_at')->orderBy('contact_id')->orderByDesc('resolved_at')->get()->keyBy('contact_id');
         $human = DB::table('messages')->whereIn('contact_id', $ids)->where('direction', 'outbound')->whereIn('origin', ['agent', 'app_echo'])
             ->where('status', '!=', 'failed')->groupBy('contact_id')->selectRaw('contact_id, max(created_at) AS at')->pluck('at', 'contact_id');
+        $next = DB::table('next_steps')->whereIn('contact_id', $ids)->whereNull('done_at')->whereNull('cancelled_at')
+            ->selectRaw('DISTINCT ON (contact_id) contact_id, id, title, due_at')->orderBy('contact_id')->orderBy('due_at')->get()->keyBy('contact_id');
         foreach ($ids as $id) {
-            $this->facts[$id] = ['stages' => $stages->get($id, collect())->values(), 'resolution' => $resolutions->get($id), 'last_human' => $human->get($id), 'chat' => $chats->get($id)];
+            $this->facts[$id] = ['stages' => $stages->get($id, collect())->values(), 'resolution' => $resolutions->get($id), 'last_human' => $human->get($id), 'chat' => $chats->get($id), 'next' => $next->get($id)];
         }
     }
 
@@ -282,15 +285,32 @@ final class ContactRecord
      * Open deals (enquiries in an open stage) with their total value, the last human reply and the
      * contact's latest chat: the Contacts list and the record's Activity fields.
      *
-     * @return array{open_deals: array{count: int, value: float}, last_human_reply_at: ?string, chat: ?array<string, mixed>}
+     * The prototype's Contacts list and record describe a contact by its deals, with no separate lifecycle:
+     * the active deal (pinned in the latest chat if still open, else the open deal updated last) with its
+     * stage, how many more are open, the last purchase (a Won deal, dated when it entered Won) and the
+     * next follow-up.
+     *
+     * @return array{open_deals: array{count: int, value: float}, last_human_reply_at: ?string, chat: ?array<string, mixed>, deal: ?array<string, mixed>, last_won_at: ?string, next_follow_up: ?array<string, mixed>}
      */
     public function summary(Contact $contact): array
     {
         $f = $this->facts($contact);
-        $open = $f['stages']->filter(fn ($s) => $s->group === CrmStage::OPEN);
+        // A deal with no stage yet counts as open (it sits in the first column).
+        $open = $f['stages']->filter(fn ($s) => $s->group === CrmStage::OPEN || $s->stage_id === null)->sortByDesc('updated_at')->values();
         $chat = $f['chat'] ?? null;
+        $pinned = $chat->pinned_enquiry_id ?? null;
+        $active = ($pinned !== null ? $open->firstWhere('id', $pinned) : null) ?? $open->first();
+        $won = $f['stages']->filter(fn ($s) => $s->group === CrmStage::WON)->map(fn ($s) => (string) ($s->stage_changed_at ?? $s->updated_at))->max();
+        $next = $f['next'] ?? null;
 
         return [
+            'deal' => $active === null ? null : [
+                'id' => $active->id, 'title' => $active->title,
+                'stage' => $active->stage_id === null ? null : ['id' => $active->stage_id, 'name' => $active->name, 'color' => $active->color, 'group' => $active->group],
+                'more_open' => max(0, $open->count() - 1),
+            ],
+            'last_won_at' => $won ? Carbon::parse($won)->toIso8601String() : null,
+            'next_follow_up' => $next === null ? null : ['id' => $next->id, 'title' => $next->title, 'due_at' => Carbon::parse($next->due_at)->toIso8601String()],
             'open_deals' => ['count' => $open->count(), 'value' => (float) $open->sum(fn ($s) => (float) ($s->value ?? 0))],
             'last_human_reply_at' => $f['last_human'] !== null ? Carbon::parse($f['last_human'])->toIso8601String() : null,
             'chat' => $chat === null ? null : [
@@ -307,7 +327,7 @@ final class ContactRecord
         unset($this->facts[$contactId]);
     }
 
-    /** @return array{stages: Collection<int, object>, resolution: ?object, last_human: ?string, chat?: ?object} */
+    /** @return array{stages: Collection<int, object>, resolution: ?object, last_human: ?string, chat?: ?object, next?: ?object} */
     private function facts(Contact $contact): array
     {
         if (! isset($this->facts[$contact->id])) {

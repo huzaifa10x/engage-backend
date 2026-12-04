@@ -86,6 +86,12 @@ final class EnquiryController extends Controller
                 'won_marked_30d' => $wonMarked,
                 'paid_verified_30d' => $paid30,
                 'open_without_next_step' => $open->whereNull('next_step')->count(),
+                // "Lost in the last 30 days" above the board, by reason (prototype).
+                'lost_30d' => [
+                    'count' => $rows->where('group', CrmStage::LOST)->count(),
+                    'reasons' => $rows->where('group', CrmStage::LOST)->groupBy(fn (array $r): string => (string) ($r['lost_reason'] ?? 'No reason recorded'))
+                        ->map(fn ($g, $reason) => ['reason' => (string) $reason, 'count' => $g->count()])->sortByDesc('count')->values()->all(),
+                ],
             ],
             'truncated' => $rows->count() >= self::BOARD_LIMIT,
         ]]);
@@ -192,11 +198,14 @@ final class EnquiryController extends Controller
         $chats = $chatRows->map(fn ($r) => $r->id);
         // Opening a follow-up whose window closed selects the template picker (handoff V.2).
         $closed = $chatRows->map(fn ($r) => $r->window_expires_at === null || Carbon::parse($r->window_expires_at)->isPast());
+        // "Deal: Nissan Patrol · weekend" on each row (prototype).
+        $deals = Enquiry::query()->whereIn('id', $rows->pluck('enquiry_id')->filter()->unique())->get(['id', 'title', 'number'])->keyBy('id');
 
         return response()->json(['data' => $rows->map(fn (NextStep $s) => $s->summary($names) + [
             'contact' => ($c = $contacts[$s->contact_id] ?? null) ? ['id' => $c->id, 'name' => $c->displayName(), 'deleted' => $c->trashed()] : null,
             'chat_id' => $chats[$s->contact_id] ?? null,
             'window_closed' => (bool) ($closed[$s->contact_id] ?? false),
+            'deal' => ($d = $deals[$s->enquiry_id] ?? null) ? ['id' => $d->id, 'title' => $d->getAttribute('title') ?? 'Deal '.$d->number] : null,
         ])->values(), 'meta' => [
             'counts' => collect(['overdue', 'today', 'upcoming', 'done'])->mapWithKeys(fn ($b) => [$b => $bucket($b)->count()]),
             'everyone' => $everyone,
