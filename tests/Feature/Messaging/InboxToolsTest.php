@@ -64,8 +64,10 @@ final class InboxToolsTest extends TestCase
 
     public function test_canned_responses_are_saved_within_the_plan_limit(): void
     {
-        $id = $this->postJson('/api/v1/canned-responses', ['shortcut' => 'hours', 'body' => 'We are open 9am to 6pm, Monday to Friday. 🕘'])->assertCreated()->json('data.id');
-        $this->postJson('/api/v1/canned-responses', ['shortcut' => 'hours', 'body' => 'Duplicate'])->assertStatus(422);
+        $id = $this->postJson('/api/v1/canned-responses', ['shortcut' => 'prices', 'body' => 'Prices start at 150 a day. 🚗'])->assertCreated()->json('data.id');
+        $this->postJson('/api/v1/canned-responses', ['shortcut' => 'prices', 'body' => 'Duplicate'])->assertStatus(422);
+        // "/hours" is made from Business hours, never saved by hand.
+        $this->postJson('/api/v1/canned-responses', ['shortcut' => 'hours', 'body' => 'x'])->assertStatus(422);
         $this->postJson('/api/v1/canned-responses', ['shortcut' => 'Has Spaces', 'body' => 'x'])->assertStatus(422);
         $this->putJson("/api/v1/canned-responses/{$id}", ['shortcut' => 'opening-hours', 'body' => 'Open 9 to 6.'])->assertOk()->assertJsonPath('data.shortcut', 'opening-hours');
         $this->getJson('/api/v1/canned-responses')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.body', 'Open 9 to 6.');
@@ -141,6 +143,10 @@ final class InboxToolsTest extends TestCase
         $this->putJson('/api/v1/tenant/inbox-settings', ['business_hours' => ['enabled' => true, 'days' => $bad]])->assertStatus(422);
         $this->putJson('/api/v1/tenant/inbox-settings', ['business_hours' => ['enabled' => true, 'days' => $hours], 'routing' => 'round_robin'])
             ->assertOk()->assertJsonPath('data.routing', 'round_robin')->assertJsonPath('data.business_hours.enabled', true);
+        // The /hours saved reply is made from these hours.
+        $this->getJson('/api/v1/canned-responses')->assertOk()
+            ->assertJsonPath('data.0.shortcut', 'hours')->assertJsonPath('data.0.generated', true)
+            ->assertJsonPath('data.0.body', fn (string $b) => str_starts_with($b, 'We are open ') && str_contains($b, 'UAE time'));
 
         // Auto reply "only outside business hours": silent on Tuesday morning, sent on Saturday (Dubai time).
         $this->putJson('/api/v1/tenant/auto-reply', ['enabled' => true, 'message' => 'We are closed right now and will reply when we open.', 'when' => 'outside_hours'])->assertOk();

@@ -51,16 +51,23 @@ final class InboxToolsController extends Controller
 
     public function cannedResponses(): JsonResponse
     {
-        return response()->json(['data' => CannedResponse::query()->orderBy('shortcut')->get(['id', 'shortcut', 'body'])]);
+        $rows = CannedResponse::query()->where('shortcut', '!=', 'hours')->orderBy('shortcut')->get(['id', 'shortcut', 'body'])->toArray();
+        // /hours is generated from Business hours while they are on, so it always matches them.
+        $tenant = $this->context->tenant();
+        if (BusinessHours::enabled($tenant)) {
+            array_unshift($rows, ['id' => 'hours', 'shortcut' => 'hours', 'body' => BusinessHours::savedReply($tenant), 'generated' => true]);
+        }
+
+        return response()->json(['data' => $rows]);
     }
 
     public function saveCannedResponse(Request $request, ?CannedResponse $cannedResponse = null): JsonResponse
     {
         $tenant = $this->context->tenant();
         $data = $request->validate([
-            'shortcut' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9][a-z0-9_-]*$/', Rule::unique('canned_responses', 'shortcut')->where('tenant_id', $tenant->id)->ignore($cannedResponse?->id)],
+            'shortcut' => ['required', 'string', 'max:40', 'regex:/^[a-z0-9][a-z0-9_-]*$/', Rule::notIn(['hours']), Rule::unique('canned_responses', 'shortcut')->where('tenant_id', $tenant->id)->ignore($cannedResponse?->id)],
             'body' => ['required', 'string', 'max:4096'],
-        ], ['shortcut.regex' => 'Use lowercase letters, numbers, dashes or underscores (no spaces).', 'shortcut.unique' => 'This shortcut is already used.']);
+        ], ['shortcut.regex' => 'Use lowercase letters, numbers, dashes or underscores (no spaces).', 'shortcut.unique' => 'This shortcut is already used.', 'shortcut.not_in' => '/hours is made from your business hours.']);
 
         if ($cannedResponse === null) {
             $this->entitlements->ensureWithinLimit($tenant, FeatureKey::CannedResponses);

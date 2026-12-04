@@ -119,9 +119,9 @@ final class TimelineAndEnquiriesTest extends TestCase
 
         $enquiries = collect($this->getJson("/api/v1/contacts/{$this->contact()->id}/enquiries")->assertOk()->json('data'))->keyBy('number');
         $this->assertCount(2, $enquiries);
-        $this->assertSame(['ad', 'verified', 'Ad: “SUVs from AED 199/day”', 'first_message'],
+        $this->assertSame(['ad', 'verified', 'Meta ad · SUVs from AED 199/day', 'first_message'],
             [$enquiries[1]['source'], $enquiries[1]['source_confidence'], $enquiries[1]['source_label'], $enquiries[1]['start_reason']]);
-        $this->assertSame(['link', 'verified', 'Link: Shop window', 'quiet_period'],
+        $this->assertSame(['link', 'verified', 'WhatsApp link · Shop window', 'quiet_period'],
             [$enquiries[2]['source'], $enquiries[2]['source_confidence'], $enquiries[2]['source_label'], $enquiries[2]['start_reason']]);
         $this->assertSame('Qualified', $enquiries[1]['stage']['name']);
         $this->assertSame('Won', $enquiries[2]['stage']['name']);

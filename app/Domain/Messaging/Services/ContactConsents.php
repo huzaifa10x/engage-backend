@@ -7,6 +7,7 @@ namespace App\Domain\Messaging\Services;
 use App\Domain\Messaging\Enums\ConsentState;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\ContactConsent;
+use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\Message;
 use App\Domain\WhatsApp\Models\PhoneNumber;
 use Illuminate\Support\Facades\DB;
@@ -115,6 +116,8 @@ final class ContactConsents
     {
         $rows = ContactConsent::query()->where('contact_id', $contact->id)->get()->keyBy('phone_number_id');
         $numbers = PhoneNumber::query()->get(['id', 'display_phone_number', 'verified_name']);
+        // The numbers this contact actually chats with: the record shows consent for those (and any number with a record).
+        $chats = Conversation::query()->where('contact_id', $contact->id)->distinct()->pluck('phone_number_id')->map(fn ($id) => (string) $id)->all();
 
         return $numbers->map(fn (PhoneNumber $n) => [
             'phone_number_id' => (string) $n->id,
@@ -123,6 +126,7 @@ final class ContactConsents
             'state' => $rows[$n->id]->state ?? ConsentState::Unknown->value,
             'source' => $rows[$n->id]->source ?? null,
             'changed_at' => isset($rows[$n->id]) ? $rows[$n->id]->changed_at?->toIso8601String() : null,
+            'chats' => in_array((string) $n->id, $chats, true),
         ])->values()->all();
     }
 }

@@ -302,7 +302,7 @@ final class CrmController extends Controller
 
     public function segmentsIndex(): JsonResponse
     {
-        return response()->json(['data' => Segment::query()->orderBy('name')->get()->map(fn (Segment $s) => $this->segment($s, withCounts: true))]);
+        return response()->json(['data' => Segment::query()->orderBy('created_at')->orderBy('id')->get()->map(fn (Segment $s) => $this->segment($s, withCounts: true))]);
     }
 
     public function storeSegment(Request $request): JsonResponse
@@ -314,7 +314,7 @@ final class CrmController extends Controller
 
         $segment = $this->entitlements->withinLimit($this->context->tenant(), FeatureKey::SavedSegments, 1,
             fn () => Segment::query()->create($data + ['created_by_membership_id' => $this->context->membership()?->id]));
-        $this->audit->record('segment.created', null, meta: ['name' => $segment->name]);
+        $this->audit->record('segment.created', $segment, meta: ['name' => $segment->name, 'to' => $this->counts($segment->match, $segment->rules)['matched']]);
 
         return response()->json(['data' => $this->segment($segment, withCounts: true)], 201);
     }
@@ -325,7 +325,10 @@ final class CrmController extends Controller
         if (Segment::query()->where('name', $data['name'])->whereKeyNot($segment->id)->exists()) {
             throw ValidationException::withMessages(['name' => 'A segment with this name already exists.']);
         }
+        $from = $this->counts($segment->match, $segment->rules)['matched'];
         $segment->fill($data)->save();
+        // The segment's Activity tab (prototype): "Edited by Muhammad: 5 → 3 contacts".
+        $this->audit->record('segment.updated', $segment, meta: ['name' => $segment->name, 'from' => $from, 'to' => $this->counts($segment->match, $segment->rules)['matched']]);
 
         return response()->json(['data' => $this->segment($segment, withCounts: true)]);
     }
@@ -371,9 +374,38 @@ final class CrmController extends Controller
                 $created++;
             }
         });
-        $this->audit->record('segment.follow_ups', null, meta: ['segment' => $segment->name, 'created' => $created]);
+        $this->audit->record('segment.follow_ups', $segment, meta: ['segment' => $segment->name, 'created' => $created]);
 
         return response()->json(['data' => ['created' => $created, 'skipped' => $contacts->count() - $created]]);
+    }
+
+    /**
+     * A segment's Activity tab (prototype): created, edited (with how many contacts before and after),
+     * follow-up lists made from it and campaigns sent to it, newest first.
+     */
+    public function segmentActivity(Segment $segment): JsonResponse
+    {
+        $names = fn (array $ids) => DB::table('users')->whereIn('id', $ids)->pluck('name', 'id');
+        $logs = DB::table('audit_log')->where('entity_type', $segment->getMorphClass())->where('entity_id', (string) $segment->id)
+            ->whereIn('action', ['segment.created', 'segment.updated', 'segment.follow_ups'])->orderByDesc('created_at')->limit(50)->get();
+        $who = $names($logs->where('actor_type', 'user')->pluck('actor_id')->all());
+        $rows = $logs->map(function (object $l) use ($who) {
+            $meta = (array) json_decode((string) ($l->meta ?? '[]'), true);
+            $by = $l->actor_type === 'user' ? ($who[$l->actor_id] ?? 'A teammate') : 'engageX';
+
+            return ['at' => Carbon::parse((string) $l->created_at)->toIso8601String(), 'text' => match ($l->action) {
+                'segment.created' => "Created by {$by}",
+                'segment.updated' => "Edited by {$by}: ".($meta['from'] ?? '?').' → '.($meta['to'] ?? '?').' contacts',
+                default => "Follow-up list made by {$by}: ".($meta['created'] ?? 0).' follow-ups',
+            }];
+        });
+        $campaigns = DB::table('campaigns')->where('segment_id', $segment->id)->whereIn('status', ['sending', 'completed'])
+            ->orderByDesc(DB::raw('coalesce(started_at, created_at)'))->limit(20)->get(['name', 'started_at', 'created_at']);
+        foreach ($campaigns as $c) {
+            $rows->push(['at' => Carbon::parse((string) ($c->started_at ?? $c->created_at))->toIso8601String(), 'text' => "Campaign “{$c->name}” sent"]);
+        }
+
+        return response()->json(['data' => $rows->sortByDesc('at')->values()]);
     }
 
     /** Live "who fits / who may be messaged" for a rule being edited or an audience being chosen. */
@@ -541,6 +573,10 @@ final class CrmController extends Controller
             'updated_at' => $segment->updated_at?->toIso8601String(),
             'created_at' => $segment->created_at?->toIso8601String(),
             // The Segments list (prototype): who made it, when it was last used for a campaign, and what is scheduled.
+            // "last edited by Muhammad 9 days ago": the person behind the latest change.
+            'edited_by' => ($actor = DB::table('audit_log')->where('entity_type', $segment->getMorphClass())->where('entity_id', (string) $segment->id)
+                ->whereIn('action', ['segment.created', 'segment.updated'])->where('actor_type', 'user')->orderByDesc('created_at')->value('actor_id'))
+                ? DB::table('users')->where('id', $actor)->value('name') : null,
             'created_by' => $segment->created_by_membership_id === null ? null : DB::table('tenant_memberships')->join('users', 'users.id', '=', 'tenant_memberships.user_id')
                 ->where('tenant_memberships.id', $segment->created_by_membership_id)->value('users.name'),
             'last_used_at' => ($used = DB::table('campaigns')->where('segment_id', $segment->id)->whereIn('status', ['sending', 'completed'])->max(DB::raw('coalesce(started_at, created_at)')))

@@ -194,10 +194,11 @@ final class Enquiries
         $detail = $source['detail'];
 
         return match ($source['source']) {
-            'ad' => isset($detail['headline']) ? 'Ad: “'.$detail['headline'].'”' : 'Click-to-WhatsApp ad',
-            'link' => 'Link: '.($detail['link_name'] ?? 'WhatsApp link'),
-            'website' => 'Website'.(isset($detail['site']) ? ' ('.$detail['site'].')' : ''),
-            default => 'Direct',
+            // The prototype's wording: "Meta ad · Weekend SUV offer", "Website chat link · desertdrive.ae/monthly".
+            'ad' => 'Meta ad'.(isset($detail['headline']) ? ' · '.$detail['headline'] : ''),
+            'link' => 'WhatsApp link · '.($detail['link_name'] ?? 'QR code or link'),
+            'website' => 'Website chat link'.(isset($detail['site']) ? ' · '.$detail['site'] : ''),
+            default => 'No tracked source',
         };
     }
 }

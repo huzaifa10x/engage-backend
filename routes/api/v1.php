@@ -510,6 +510,7 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
         Route::get('contact-fields', [CrmController::class, 'fields'])->name('contact-fields.index');
         Route::get('segments', [CrmController::class, 'segmentsIndex'])->name('segments.index');
         Route::post('segments/preview', [CrmController::class, 'previewSegment'])->name('segments.preview');
+        Route::get('segments/{segment}/activity', [CrmController::class, 'segmentActivity'])->name('segments.activity');
     });
     // Pipeline stages and stage history (CN-01): every change is logged.
     Route::middleware('can:'.Permission::ContactsView->value)->group(function () {

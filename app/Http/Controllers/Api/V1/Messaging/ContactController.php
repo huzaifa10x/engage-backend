@@ -34,7 +34,7 @@ final class ContactController extends Controller
 {
     public function index(Request $request, SegmentQuery $segments): AnonymousResourceCollection
     {
-        // Contacts & CRM 3.5 lists by last activity (a message either way, an edit, or creation), newest first.
+        // Contacts & CRM lists by the latest message either way (or when the contact was added), newest first.
         // The phone's People list goes A to Z by name (sort=name), with the same pages.
         $sort = $request->input('sort');
         if ($sort === 'activity' || $sort === 'name') {
@@ -129,8 +129,8 @@ final class ContactController extends Controller
     }
 
     /** The latest of: the contact's last chat message, an edit to the record, its creation. */
-    private const ACTIVITY_SQL = 'greatest(contacts.updated_at, contacts.created_at, '
-        .'coalesce((SELECT max(cv.last_message_at) FROM conversations cv WHERE cv.contact_id = contacts.id), contacts.created_at))';
+    /** The latest message either way (prototype: newest chat first); a contact with no messages counts from when it was added. */
+    private const ACTIVITY_SQL = 'coalesce((SELECT max(cv.last_message_at) FROM conversations cv WHERE cv.contact_id = contacts.id), contacts.created_at)';
 
     /** Another contact has the same phone digits, email or WhatsApp user id. */
     private const DUPLICATE_SQL = 'EXISTS (SELECT 1 FROM contacts o WHERE o.id <> contacts.id AND o.tenant_id = contacts.tenant_id AND o.deleted_at IS NULL AND ('

@@ -221,6 +221,22 @@ final class BusinessHours
             }
         }
 
-        return implode(', ', array_map(fn ($g) => ($g['from'] === $g['to'] ? $names[$g['from']] : $names[$g['from']].'–'.$names[$g['to']]).' '.$g['label'], $groups));
+        $line = implode(', ', array_map(fn ($g) => ($g['from'] === $g['to'] ? $names[$g['from']] : $names[$g['from']].'–'.$names[$g['to']]).' '.$g['label'], $groups));
+
+        // The same hours all week read "every day, 09:00–21:00" (prototype).
+        return preg_match('/^Mon–Sun (.+)$/u', $line, $m) === 1 ? 'every day, '.$m[1] : $line;
+    }
+
+    /**
+     * The /hours saved reply (handoff II): generated from the settings, so it can't contradict them.
+     * "We are open every day, 09:00–21:00 (UAE time)." or "We are open Mon–Fri 09:00–18:00, Sat–Sun closed (UAE time)."
+     */
+    public static function savedReply(?Tenant $tenant): string
+    {
+        $line = self::hoursLine($tenant);
+        $tz = (string) ($tenant !== null ? $tenant->timezone : 'Asia/Dubai');
+        $zone = $tz === 'Asia/Dubai' || $tz === '' ? 'UAE time' : str_replace('_', ' ', $tz);
+
+        return "We are open {$line} ({$zone}).";
     }
 }
