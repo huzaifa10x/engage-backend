@@ -7,6 +7,7 @@ namespace Tests\Feature\Messaging;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Models\TenantMembership;
+use App\Domain\Timeline\Enquiry;
 use App\Domain\WhatsApp\Models\PhoneNumber;
 use Illuminate\Support\Facades\Http;
 use Tests\Concerns\InteractsWithWhatsapp;
@@ -98,5 +99,19 @@ final class InboxListTest extends TestCase
         $this->assertArrayNotHasKey('zoho_stages', $sync);
         $this->assertArrayNotHasKey('zoho', $sync['stage_map'][0]);
         $this->assertStringNotContainsStringIgnoringCase('zoho', (string) json_encode($sync));
+    }
+
+    public function test_the_deal_stage_filter(): void
+    {
+        $quoted = $this->customer('971501110021', 'Price for the weekend?');
+        $plain = $this->customer('971501110022', 'Where are you?');
+        $this->postJson('/api/v1/crm/stages/suggested')->assertOk();
+        $stages = collect($this->getJson('/api/v1/crm/stages')->json('data'))->pluck('id', 'name');
+        $this->tenantContext()->run($this->tenant, fn () => Enquiry::query()->where('contact_id', $quoted->contact_id)->update(['stage_id' => $stages['Quoted']]));
+        $this->tenantContext()->run($this->tenant, fn () => Enquiry::query()->where('contact_id', $plain->contact_id)->update(['stage_id' => $stages['Won']]));
+
+        $this->assertSame([$quoted->id], array_column($this->getJson('/api/v1/conversations?stage='.$stages['Quoted'])->assertOk()->json('data'), 'id'));
+        $this->assertSame([$plain->id], array_column($this->getJson('/api/v1/conversations?stage=none')->assertOk()->json('data'), 'id'));
+        $this->getJson('/api/v1/conversations?stage=nope')->assertUnprocessable();
     }
 }

@@ -69,6 +69,8 @@ final class ConversationController extends Controller
             'window' => ['nullable', Rule::in(['open', 'closed', 'closing', 'closing_2h'])],
             'followup' => ['nullable', 'boolean'],
             'tag' => ['nullable', 'string', 'max:40'],
+            // Desktop Filters › Deal stage: an open deal in that stage, or "none" = no open deal.
+            'stage' => ['nullable', 'string', 'regex:/^(none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/'],
             // Inbox 3.5 sort. Without it the list keeps its cursor pages, newest first.
             'sort' => ['nullable', Rule::in(['priority', 'newest', 'waiting'])],
             'cursor' => ['nullable', 'string', 'max:500'],
@@ -104,6 +106,16 @@ final class ConversationController extends Controller
             ->when($request->boolean('followup'), fn ($q) => $q->whereExists(fn ($e) => $e->selectRaw('1')->from('next_steps')
                 ->whereColumn('next_steps.contact_id', 'conversations.contact_id')->whereNull('next_steps.done_at')->whereNull('next_steps.cancelled_at')))
             ->when($data['tag'] ?? null, fn ($q, string $tag) => $q->whereHas('contact', fn ($c) => $c->whereRaw('tags @> ARRAY[?]::text[]', [$tag])))
+            ->when($data['stage'] ?? null, function ($q, string $stage) {
+                $deals = fn ($e) => $e->selectRaw('1')->from('enquiries')->whereColumn('enquiries.contact_id', 'conversations.contact_id')
+                    ->where('enquiries.start_reason', '!=', 'imported');
+                if ($stage === 'none') {
+                    $q->whereNotExists(fn ($e) => $deals($e)->where(fn ($w) => $w->whereNull('enquiries.stage_id')
+                        ->orWhereIn('enquiries.stage_id', CrmStage::query()->where('group', CrmStage::OPEN)->select('id'))));
+                } else {
+                    $q->whereExists(fn ($e) => $deals($e)->where('enquiries.stage_id', $stage));
+                }
+            })
             // Snoozed conversations stay out of the way until their time (or until the customer writes).
             // Search covers everything; All (include_snoozed) lists them with their wake-up time.
             ->when($request->boolean('snoozed'), fn ($q) => $q->where('snoozed_until', '>', now()),
