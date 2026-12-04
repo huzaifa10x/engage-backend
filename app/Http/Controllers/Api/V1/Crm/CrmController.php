@@ -151,13 +151,15 @@ final class CrmController extends Controller
         $values = $fields->isEmpty() ? [] : (array) DB::selectOne('SELECT '.$fields->map(fn (ContactField $f, int $i) => "count(*) FILTER (WHERE coalesce(custom_fields->>:k{$i}, '') <> '') AS c{$i}")->implode(', ')
             .' FROM contacts WHERE deleted_at IS NULL', $fields->mapWithKeys(fn (ContactField $f, int $i) => ["k{$i}" => $f->key])->all());
         $segments = Segment::query()->get(['rules']);
+        // "4 of 17": the share of contacts that have each field filled in.
+        $total = (int) (DB::selectOne('SELECT count(*) AS n FROM contacts WHERE deleted_at IS NULL')->n ?? 0);
 
         return response()->json([
             'data' => $fields->map(fn (ContactField $f, int $i) => $this->field($f) + [
                 'contacts' => (int) ($values["c{$i}"] ?? 0),
                 'segments' => $segments->filter(fn (Segment $seg) => str_contains((string) json_encode($seg->rules), '"attr:'.$f->key.'"'))->count(),
             ]),
-            'meta' => $allowance + ['used' => $fields->count(), 'last_changed' => SettingsLog::last('fields')],
+            'meta' => $allowance + ['used' => $fields->count(), 'contacts' => $total, 'last_changed' => SettingsLog::last('fields')],
         ]);
     }
 

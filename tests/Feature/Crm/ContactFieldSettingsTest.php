@@ -53,7 +53,7 @@ final class ContactFieldSettingsTest extends TestCase
         $fields = collect($this->getJson('/api/v1/contact-fields')->json('data'))->keyBy('id');
         $this->assertSame(1, $fields[$car]['contacts']);
         $this->assertSame(0, $fields[$company]['contacts']);
-        $this->getJson('/api/v1/contact-fields')->assertJsonPath('meta.last_changed.by', $this->owner->user->name);
+        $this->getJson('/api/v1/contact-fields')->assertJsonPath('meta.last_changed.by', $this->owner->user->name)->assertJsonPath('meta.contacts', 2);
     }
 
     public function test_the_type_never_changes_and_removed_options_are_cleared(): void
