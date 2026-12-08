@@ -91,16 +91,16 @@ final class AuthController extends Controller
             return $this->sendLoginCode($user, $verification);
         }
 
-        // The installed app stays signed in until the person signs out (its 90 days are checked on every
+        // The installed app stays signed in until the person signs out (its sign-in is checked on every
         // request). On Android the app shares the browser's cookies, so a code entered in the browser
-        // within its window also signs the app in: it then gets the app's own 90-day trust.
+        // within its window also signs the app in: it then gets the app's own sign-in, until signed out.
         $device = LoginVerification::appDevice($request);
         $cookie = null;
         if ($device !== null && LoginVerification::enabled() && ($trusted['device'] ?? null) !== $device) {
             $cookie = $verification->trust($user, true, $device);
             $trusted = ['at' => now()->timestamp, 'until' => LoginVerification::validUntil(true, $device), 'device' => $device];
         }
-        if ($device !== null || ($trusted['device'] ?? null) !== null) {
+        if ($device !== null || ($trusted['device'] ?? null) !== null || (bool) ($trusted['remembered'] ?? false)) {
             Auth::guard('web')->login($user, true);
         }
         $request->session()->regenerate();
@@ -151,7 +151,7 @@ final class AuthController extends Controller
 
     /**
      * Step 2: the emailed code. Signs the user in and trusts this browser for 24 hours, or for
-     * 30 days when "Remember this device" was ticked (at step 1, or sent again with the code).
+     * until signed out when "Remember this device" was ticked (at step 1, or sent again with the code).
      */
     public function loginVerify(Request $request, MeController $me, LoginVerification $verification): JsonResponse
     {
@@ -188,14 +188,14 @@ final class AuthController extends Controller
         }
         $rememberDevice = $request->has('remember_device') ? $request->boolean('remember_device') : (bool) ($pending['remember_device'] ?? false);
         $device = LoginVerification::appDevice($request);
-        Auth::guard('web')->login($user, $device !== null || (bool) ($pending['remember'] ?? false));
+        Auth::guard('web')->login($user, $device !== null || $rememberDevice || (bool) ($pending['remember'] ?? false));
         $request->session()->regenerate();
         $cookie = $verification->trust($user, $rememberDevice, $device);
         LoginVerification::stamp($request, now()->timestamp, LoginVerification::validUntil($rememberDevice, $device), $device);
         // A code read from the inbox also proves the address belongs to them.
         $user->forceFill(['last_login_at' => now(), 'email_verified_at' => $user->getAttribute('email_verified_at') ?? now()])->saveQuietly();
         if ($rememberDevice) {
-            app(AuditLogger::class)->record('user.device_remembered', $user, meta: ['days' => LoginVerification::rememberDays()]);
+            app(AuditLogger::class)->record('user.device_remembered', $user, meta: ['until' => 'signed_out']);
         }
 
         return $me->payload($user, $user->last_active_tenant_id)->withCookie($cookie);
@@ -237,7 +237,7 @@ final class AuthController extends Controller
         Auth::guard('web')->login($user, $device !== null || (bool) ($pending['remember'] ?? false));
         $request->session()->regenerate();
         $request->session()->put(LoginVerification::SESSION_STAMP, now()->timestamp);
-        // The installed app: 90 days on this phone, as with the emailed code.
+        // The installed app: signed in on this phone until signed out, as with the emailed code.
         $cookie = $device !== null ? $verification->trust($user, true, $device) : null;
         if ($device !== null) {
             LoginVerification::stamp($request, now()->timestamp, LoginVerification::validUntil(true, $device), $device);

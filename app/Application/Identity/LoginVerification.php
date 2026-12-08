@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Cookie as CookieJar;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -24,8 +25,10 @@ use Symfony\Component\HttpFoundation\Cookie;
  *  • trust: a browser that entered a code holds a random token (httpOnly cookie) for 24 hours;
  *    only its hash is stored. Within the window that browser signs in with the password alone.
  *    Any other browser, and this one after the window, is asked for a code again.
- *  • remember this device: ticked at sign-in, the same trust lasts 30 days instead of 24 hours.
- *    A password reset, "Sign out everywhere" (support) and "Forget remembered devices" end it.
+ *  • remember this device (and the installed phone app): the browser stays signed in until the
+ *    person signs out; there is no end date. Its cookies are renewed while it is used, since
+ *    browsers keep a cookie for 400 days at most. A password reset, "Sign out everywhere"
+ *    (support) and "Forget remembered devices" end it.
  */
 final class LoginVerification
 {
@@ -33,7 +36,7 @@ final class LoginVerification
 
     public const SESSION_STAMP = 'auth.login_verified_at';
 
-    /** Until when this session's sign-in stays valid (a remembered device: 30 days from its code). */
+    /** Until when this session's sign-in stays valid (a remembered device or the app: FOREVER). */
     public const SESSION_UNTIL = 'auth.login_verified_until';
 
     /** Session key: the installed-app device this session belongs to. */
@@ -43,6 +46,15 @@ final class LoginVerification
     public const DEVICE_HEADER = 'X-Engage-Device';
 
     public const CODE_MINUTES = 10;
+
+    /** "Until signed out": a remembered browser and the installed app have no end date. */
+    public const FOREVER = 4102444800; // 2100-01-01
+
+    /** The longest a browser keeps a cookie (Chrome caps every cookie at 400 days). */
+    public const COOKIE_MINUTES = 400 * 1440;
+
+    /** Session key: when this session last renewed its stay-signed-in cookies. */
+    public const SESSION_RENEWED = 'auth.cookies_renewed_at';
 
     /**
      * Signs this browser (or installed app) out and leaves every other one signed in. Laravel's
@@ -65,11 +77,6 @@ final class LoginVerification
         return max(1, (int) config('engage.login_otp.window_hours', 24));
     }
 
-    public static function appDays(): int
-    {
-        return max(1, (int) config('engage.login_otp.app_days', 90));
-    }
-
     /**
      * The installed app's device key, when this request comes from the installed app. Browsers (and
      * the app in a normal tab) send none.
@@ -79,11 +86,6 @@ final class LoginVerification
         $key = $request->header(self::DEVICE_HEADER);
 
         return is_string($key) && preg_match('/^[A-Za-z0-9-]{16,64}$/', $key) === 1 ? $key : null;
-    }
-
-    public static function rememberDays(): int
-    {
-        return max(1, (int) config('engage.login_otp.remember_days', 30));
     }
 
     /**
@@ -107,11 +109,13 @@ final class LoginVerification
             return null;
         }
         $at = (int) $stored['at'];
-        $until = (int) $stored['until'];
+        $remembered = (bool) ($stored['remembered'] ?? false);
+        // Remembered browsers and the app have no end date (also those remembered when they had one).
+        $until = $remembered ? self::FOREVER : (int) $stored['until'];
         if ($until <= now()->timestamp) {
             return null;
         }
-        // The installed app's 90 days hold only in that app, and only while it is the person's app
+        // The installed app's sign-in holds only in that app, and only while it is the person's app
         // phone (a sign-in to the app on another phone ends it).
         $device = $stored['device'] ?? null;
         if (is_string($device) && ($device !== self::appDevice($request) || $device !== $user->getAttribute('app_device_id'))) {
@@ -125,31 +129,58 @@ final class LoginVerification
             }
         }
 
-        return ['at' => $at, 'until' => $until, 'remembered' => (bool) ($stored['remembered'] ?? false), 'device' => is_string($device) ? $device : null];
+        return ['at' => $at, 'until' => $until, 'remembered' => $remembered, 'device' => is_string($device) ? $device : null];
     }
 
     /**
      * Marks this browser as verified now and returns the cookie that proves it: for the 24-hour
-     * window, or for 30 days when the person ticked "Remember this device".
+     * window, or until signed out when the person ticked "Remember this device" (and in the app).
      */
     public function trust(User $user, bool $remember = false, ?string $device = null): Cookie
     {
         $token = Str::random(64);
-        $minutes = $device !== null ? self::appDays() * 1440 : ($remember ? self::rememberDays() * 1440 : self::windowHours() * 60);
-        $until = now()->addMinutes($minutes);
-        Cache::put($this->trustKey($user, $token), ['at' => now()->timestamp, 'until' => $until->timestamp, 'remembered' => $remember || $device !== null, 'device' => $device], $until);
+        $remember = $remember || $device !== null;
+        $entry = ['at' => now()->timestamp, 'until' => $remember ? self::FOREVER : now()->addHours(self::windowHours())->timestamp, 'remembered' => $remember, 'device' => $device];
+        $remember ? Cache::forever($this->trustKey($user, $token), $entry) : Cache::put($this->trustKey($user, $token), $entry, now()->addHours(self::windowHours()));
         if ($device !== null && $device !== $user->getAttribute('app_device_id')) {
             // This phone is now the person's app phone: the app on any other phone is signed out.
             $user->forceFill(['app_device_id' => $device, 'app_device_at' => now()])->saveQuietly();
         }
 
+        return self::trustCookie($token, $remember ? self::COOKIE_MINUTES : self::windowHours() * 60);
+    }
+
+    private static function trustCookie(string $token, int $minutes): Cookie
+    {
         return cookie(self::COOKIE, $token, $minutes, '/', null, (bool) config('session.secure'), true, false, 'lax');
     }
 
-    /** Until when a sign-in verified now stays valid: 90 days in the installed app, 30 on a remembered browser. */
+    /** Until when a sign-in verified now stays valid: until signed out in the app and on a remembered browser. */
     public static function validUntil(bool $remember, ?string $device): ?int
     {
-        return $device !== null ? now()->addDays(self::appDays())->timestamp : ($remember ? now()->addDays(self::rememberDays())->timestamp : null);
+        return $device !== null || $remember ? self::FOREVER : null;
+    }
+
+    /**
+     * A browser or app that stays signed in until signed out: renews its cookies (at most once a
+     * day), so the 400-day limit browsers put on a cookie never signs it out.
+     */
+    public static function renewCookies(Request $request, User $user): void
+    {
+        $session = $request->session();
+        if ((int) $session->get(self::SESSION_UNTIL) !== self::FOREVER || (int) $session->get(self::SESSION_RENEWED) > now()->subDay()->timestamp) {
+            return;
+        }
+        $session->put(self::SESSION_RENEWED, now()->timestamp);
+        $token = $request->cookie(self::COOKIE);
+        if (is_string($token) && $token !== '') {
+            CookieJar::queue(self::trustCookie($token, self::COOKIE_MINUTES));
+        }
+        $guard = Auth::guard('web');
+        $remember = $user->getRememberToken();
+        if ($guard instanceof SessionGuard && is_string($remember) && $remember !== '') {
+            CookieJar::queue($guard->getRecallerName(), $user->getAuthIdentifier().'|'.$remember.'|'.$guard->hashPasswordForCookie($user->getAuthPassword()), self::COOKIE_MINUTES);
+        }
     }
 
     /** Puts the verified sign-in on the session: since when, and until when it stays valid. */

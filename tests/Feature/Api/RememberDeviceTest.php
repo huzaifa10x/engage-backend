@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
-/** "Remember this device for 30 days" at sign-in. */
+/** "Remember this device" at sign-in: that browser stays signed in until the person signs out. */
 final class RememberDeviceTest extends TestCase
 {
     private const SPA = ['Origin' => 'http://localhost:3000', 'Referer' => 'http://localhost:3000/'];
@@ -95,17 +95,17 @@ final class RememberDeviceTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function test_a_remembered_device_signs_in_without_a_code_for_30_days(): void
+    public function test_a_remembered_device_signs_in_without_a_code_with_no_end_date(): void
     {
         $this->password(['remember_device' => true])->assertStatus(202);
         $response = $this->withHeaders(self::SPA)->postJson('/api/v1/auth/login/verify', ['code' => $this->code()])->assertOk();
         $cookie = $response->getCookie(LoginVerification::COOKIE);
         $this->assertNotNull($cookie);
-        $this->assertEqualsWithDelta(now()->addDays(30)->timestamp, $cookie->getExpiresTime(), 5);
+        $this->assertEqualsWithDelta(now()->addDays(400)->timestamp, $cookie->getExpiresTime(), 5);
         $trust = (string) $cookie->getValue();
 
         $this->withCookie(LoginVerification::COOKIE, $trust)->withHeaders(self::SPA)->getJson('/api/v1/auth/remembered-devices')->assertOk()
-            ->assertJsonPath('data.this_device.remembered', true)->assertJsonPath('data.remember_days', 30);
+            ->assertJsonPath('data.this_device.remembered', true)->assertJsonPath('data.this_device.until', null);
 
         // Day 2, day 10, day 27: password only, no email, and the session stays open past 24 hours.
         foreach ([2, 8, 17] as $days) {
@@ -117,19 +117,23 @@ final class RememberDeviceTest extends TestCase
             $this->travel(-25)->hours();
         }
 
-        // After 30 days: the code is asked again.
+        // A year later: still no code.
         $this->signOut($trust);
-        $this->travel(4)->days();
-        $this->asksForCode();
+        $this->travel(365)->days();
+        $this->signsInDirectly();
     }
 
-    public function test_an_open_session_on_a_remembered_device_ends_after_30_days(): void
+    public function test_an_open_session_on_a_remembered_device_never_expires(): void
     {
-        $this->signInWithCode(['remember_device' => true]);
-        $this->travel(29)->days();
-        $this->withHeaders(self::SPA)->getJson('/api/v1/tenant')->assertOk();
+        $trust = $this->signInWithCode(['remember_device' => true]);
+        $this->travel(31)->days();
+        $this->withCookie(LoginVerification::COOKIE, $trust)->withHeaders(self::SPA)->getJson('/api/v1/tenant')->assertOk();
+        // Its cookies are renewed while it is used (once a day), so the browser's 400-day cookie limit never ends it.
         $this->travel(2)->days();
-        $this->withHeaders(self::SPA)->getJson('/api/v1/tenant')->assertStatus(401)->assertJsonPath('error.code', 'session_expired');
+        $renewed = $this->withCookie(LoginVerification::COOKIE, $trust)->withHeaders(self::SPA)->getJson('/api/v1/tenant')->assertOk();
+        $this->assertEqualsWithDelta(now()->addDays(400)->timestamp, $renewed->getCookie(LoginVerification::COOKIE)?->getExpiresTime(), 5);
+        $this->travel(3 * 365)->days();
+        $this->withHeaders(self::SPA)->getJson('/api/v1/tenant')->assertOk();
     }
 
     public function test_without_the_tick_the_24_hour_window_is_unchanged(): void

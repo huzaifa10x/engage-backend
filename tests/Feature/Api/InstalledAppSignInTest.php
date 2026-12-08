@@ -12,7 +12,7 @@ use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
- * Mobile brief: the installed app stays signed in for 90 days after its code, on one phone at a time;
+ * The installed app stays signed in until the person signs out, on one phone at a time;
  * and signing in with an emailed code instead of a password.
  */
 final class InstalledAppSignInTest extends TestCase
@@ -81,13 +81,17 @@ final class InstalledAppSignInTest extends TestCase
         return $this->as([LoginVerification::DEVICE_HEADER => $phone])->getJson('/api/v1/tenant');
     }
 
-    public function test_the_installed_app_stays_signed_in_for_90_days(): void
+    public function test_the_installed_app_stays_signed_in_until_signed_out(): void
     {
         $this->appSignIn(self::PHONE_A);
-        $this->travel(89)->days();
+        $this->travel(91)->days();
         $this->tenant(self::PHONE_A)->assertOk();
-        $this->travel(2)->days();
-        $this->tenant(self::PHONE_A)->assertStatus(401)->assertJsonPath('error.code', 'session_expired');
+        $this->travel(5 * 365)->days();
+        $this->tenant(self::PHONE_A)->assertOk();
+
+        $this->as([LoginVerification::DEVICE_HEADER => self::PHONE_A])->postJson('/api/v1/auth/logout')->assertNoContent();
+        $this->app['auth']->forgetGuards();
+        $this->tenant(self::PHONE_A)->assertStatus(401);
     }
 
     public function test_signing_in_to_the_app_on_another_phone_signs_the_first_one_out(): void
