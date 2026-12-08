@@ -72,7 +72,7 @@ final class AuthController extends Controller
 
         // Two-factor sign-in (authenticator app) replaces the emailed code: always asked, on every browser.
         if ($user->hasTwoFactor()) {
-            Auth::guard('web')->logout();
+            LoginVerification::signOutThisDevice();
             $request->session()->regenerate();
             $request->session()->put(self::PENDING, ['id' => $user->id, 'remember' => $remember, 'at' => now()->timestamp, 'two_factor' => true]);
 
@@ -82,7 +82,7 @@ final class AuthController extends Controller
 
         if ($trusted === null) {
             // Password correct, but not signed in yet: park the sign-in until the code is entered.
-            Auth::guard('web')->logout();
+            LoginVerification::signOutThisDevice();
             $request->session()->regenerate();
             $request->session()->put(self::PENDING, [
                 'id' => $user->id, 'remember' => $remember, 'remember_device' => $request->boolean('remember_device'), 'at' => now()->timestamp,
@@ -91,15 +91,24 @@ final class AuthController extends Controller
             return $this->sendLoginCode($user, $verification);
         }
 
-        // The installed app keeps its session through idle time (its 90 days are checked on every request).
-        if (($trusted['device'] ?? null) !== null) {
+        // The installed app stays signed in until the person signs out (its 90 days are checked on every
+        // request). On Android the app shares the browser's cookies, so a code entered in the browser
+        // within its window also signs the app in: it then gets the app's own 90-day trust.
+        $device = LoginVerification::appDevice($request);
+        $cookie = null;
+        if ($device !== null && LoginVerification::enabled() && ($trusted['device'] ?? null) !== $device) {
+            $cookie = $verification->trust($user, true, $device);
+            $trusted = ['at' => now()->timestamp, 'until' => LoginVerification::validUntil(true, $device), 'device' => $device];
+        }
+        if ($device !== null || ($trusted['device'] ?? null) !== null) {
             Auth::guard('web')->login($user, true);
         }
         $request->session()->regenerate();
         LoginVerification::stamp($request, $trusted['at'], $trusted['until'], $trusted['device'] ?? null);
         $user->forceFill(['last_login_at' => now()])->saveQuietly();
+        $response = $me->payload($user, $user->last_active_tenant_id);
 
-        return $me->payload($user, $user->last_active_tenant_id);
+        return $cookie !== null ? $response->withCookie($cookie) : $response;
     }
 
     /**
@@ -119,7 +128,7 @@ final class AuthController extends Controller
             RateLimiter::hit($key, 900);
         }
 
-        Auth::guard('web')->logout();
+        LoginVerification::signOutThisDevice();
         $request->session()->regenerate();
         $user = User::query()->whereRaw('lower(email) = ?', [$email])->first();
         $pending = ['remember' => true, 'remember_device' => $request->boolean('remember_device'), 'at' => now()->timestamp, 'passwordless' => true];
@@ -333,7 +342,7 @@ final class AuthController extends Controller
             app(TenantContext::class)->bypass(fn () => TenantMembership::query()->where('user_id', $userId)->where('availability', 'available')
                 ->update(['availability' => 'away', 'away_reason' => 'signed_out', 'availability_changed_at' => now()]));
         }
-        Auth::guard('web')->logout();
+        LoginVerification::signOutThisDevice();
 
         if ($request->hasSession()) {
             $request->session()->invalidate();

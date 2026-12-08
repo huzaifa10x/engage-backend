@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Application\Identity\LoginVerification;
 use App\Domain\Identity\Models\User;
 use App\Domain\Platform\Impersonation;
 use App\Domain\Platform\Models\ImpersonationSession;
@@ -61,7 +62,7 @@ final class ImpersonationController extends Controller
             }
         }
 
-        Auth::guard('web')->logout();
+        LoginVerification::signOutThisDevice();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 

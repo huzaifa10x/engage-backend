@@ -24,7 +24,7 @@ final class EnsureFreshLogin
         $user = $request->hasSession() ? Auth::guard('web')->user() : null;
         // Signed out everywhere by support (or a password set by support): this session is over.
         if ($user instanceof User && $user->sessionRevoked($request->session()->get(User::SIGNED_IN_AT))) {
-            Auth::guard('web')->logout();
+            LoginVerification::signOutThisDevice();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
@@ -38,7 +38,7 @@ final class EnsureFreshLogin
         // The installed app on one phone at a time: signing in to the app on another phone ends this one.
         $device = $request->session()->get(LoginVerification::SESSION_DEVICE);
         if (is_string($device) && $device !== $user->getAttribute('app_device_id')) {
-            Auth::guard('web')->logout();
+            LoginVerification::signOutThisDevice();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
@@ -78,7 +78,7 @@ final class EnsureFreshLogin
             $expired = true;
         }
         if ($expired) {
-            Auth::guard('web')->logout();
+            LoginVerification::signOutThisDevice();
             $session->invalidate();
             $session->regenerateToken();
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Platform;
 
+use App\Application\Identity\LoginVerification;
 use App\Domain\Audit\AuditLogger;
 use App\Domain\Identity\Models\PlatformAdmin;
 use App\Domain\Platform\Exceptions\ImpersonationInvalid;
@@ -99,7 +100,7 @@ final class Impersonation
 
         if ($session === null || ! $session->isLive()) {
             // Never let an ended support session degrade into a normal login as the customer.
-            Auth::guard('web')->logout();
+            LoginVerification::signOutThisDevice();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 

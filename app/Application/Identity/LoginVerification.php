@@ -6,8 +6,10 @@ namespace App\Application\Identity;
 
 use App\Domain\Identity\Models\User;
 use App\Notifications\LoginCodeNotification;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -41,6 +43,17 @@ final class LoginVerification
     public const DEVICE_HEADER = 'X-Engage-Device';
 
     public const CODE_MINUTES = 10;
+
+    /**
+     * Signs this browser (or installed app) out and leaves every other one signed in. Laravel's
+     * plain logout() also resets the user's "keep me signed in" token, which signs the installed
+     * app out on the phone the next time its session idles.
+     */
+    public static function signOutThisDevice(): void
+    {
+        $guard = Auth::guard('web');
+        $guard instanceof SessionGuard ? $guard->logoutCurrentDevice() : $guard->logout();
+    }
 
     public static function enabled(): bool
     {

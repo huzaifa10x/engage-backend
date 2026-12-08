@@ -119,6 +119,36 @@ final class InstalledAppSignInTest extends TestCase
         $this->as()->getJson('/api/v1/tenant')->assertStatus(401)->assertJsonPath('error.code', 'session_expired');
     }
 
+    public function test_signing_in_and_out_in_a_browser_does_not_sign_the_app_out(): void
+    {
+        // The app's "keep me signed in" token survives a sign-in (parked for its code) and a sign-out elsewhere.
+        $this->appSignIn(self::PHONE_A);
+        $token = $this->user->fresh()?->getRememberToken();
+        $this->assertNotEmpty($token);
+
+        $this->fresh();
+        $this->travel(2)->minutes();
+        Notification::fake();
+        $this->as()->postJson('/api/v1/auth/login', ['email' => $this->user->email, 'password' => self::PASSWORD])->assertStatus(202);
+        $this->as()->postJson('/api/v1/auth/login/verify', ['code' => $this->code()])->assertOk();
+        $this->as()->postJson('/api/v1/auth/logout')->assertNoContent();
+
+        $this->assertSame($token, $this->user->fresh()?->getRememberToken());
+    }
+
+    public function test_the_app_signed_in_with_the_password_alone_stays_signed_in(): void
+    {
+        // Android: the app shares the browser's cookies, so a code entered in the browser signs the app in too.
+        $this->travel(2)->minutes();
+        $this->as()->postJson('/api/v1/auth/login', ['email' => $this->user->email, 'password' => self::PASSWORD])->assertStatus(202);
+        $trust = (string) $this->as()->postJson('/api/v1/auth/login/verify', ['code' => $this->code()])->assertOk()->getCookie(LoginVerification::COOKIE)?->getValue();
+        $this->withCookie(LoginVerification::COOKIE, $trust)->as([LoginVerification::DEVICE_HEADER => self::PHONE_A])
+            ->postJson('/api/v1/auth/login', ['email' => $this->user->email, 'password' => self::PASSWORD])->assertOk();
+        $this->assertSame(self::PHONE_A, $this->user->fresh()?->getAttribute('app_device_id'));
+        $this->travel(30)->days();
+        $this->tenant(self::PHONE_A)->assertOk();
+    }
+
     public function test_sign_in_with_an_emailed_code_instead_of_a_password(): void
     {
         $this->as()->postJson('/api/v1/auth/login/code', ['email' => strtoupper($this->user->email)])->assertStatus(202)->assertJsonPath('data.otp_required', true);
