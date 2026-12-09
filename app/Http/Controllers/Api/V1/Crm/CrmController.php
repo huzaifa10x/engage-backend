@@ -19,6 +19,7 @@ use App\Domain\Crm\Services\SegmentQuery;
 use App\Domain\Crm\Services\SettingsLog;
 use App\Domain\Messaging\Enums\ConsentState;
 use App\Domain\Messaging\Models\Contact;
+use App\Domain\Messaging\Services\ContactSearch;
 use App\Domain\Plans\Entitlements\EntitlementService;
 use App\Domain\Plans\FeatureKey;
 use App\Domain\Tenancy\TenantContext;
@@ -474,7 +475,7 @@ final class CrmController extends Controller
                 $q->where(fn (Builder $w) => $w
                     ->where('name', 'ilike', "%{$term}%")
                     ->orWhere('profile_name', 'ilike', "%{$term}%")
-                    ->orWhere('username', 'ilike', "%{$term}%")
+                    ->tap(fn (Builder $w) => ContactSearch::orIdentity($w, $term))
                     ->orWhere('email', 'ilike', "%{$term}%")
                     ->when($digits !== '', fn (Builder $w) => $w->orWhere('wa_id', 'like', "%{$digits}%")));
             });
@@ -504,19 +505,23 @@ final class CrmController extends Controller
         // is re-entered for the duration of the stream.
         $tenant = $this->context->tenant();
         $membership = $this->context->membership();
+        // The username is always exported; the BSUID only for workspace Owners and Admins.
+        $role = $membership?->role;
+        $withBsuid = $role !== null && $role->is_system && in_array($role->key, ['owner', 'admin'], true);
 
-        return response()->streamDownload(fn () => $this->context->run($tenant, function () use ($query, $keys): void {
+        return response()->streamDownload(fn () => $this->context->run($tenant, function () use ($query, $keys, $withBsuid): void {
             $out = fopen('php://output', 'w');
             if ($out === false) {
                 return;
             }
-            fputcsv($out, ['phone', 'name', 'email', 'tags', 'consent', ...$keys], ',', '"', '');
-            $query->chunk(1000, function ($contacts) use ($out, $keys): void {
+            fputcsv($out, ['phone', 'username', ...($withBsuid ? ['whatsapp_user_id'] : []), 'name', 'email', 'tags', 'consent', ...$keys], ',', '"', '');
+            $query->chunk(1000, function ($contacts) use ($out, $keys, $withBsuid): void {
                 foreach ($contacts as $c) {
                     // Leading = + - @ would be run as a formula by spreadsheet apps.
                     $safe = fn (?string $v) => $v !== null && preg_match('/^[=+\-@]/', $v) === 1 && ! preg_match('/^\+\d+$/', $v) ? "'".$v : (string) $v;
                     fputcsv($out, [
-                        (string) app(PhoneVisibility::class)->show($c->wa_id), $safe($c->name ?? $c->profile_name), $safe($c->email), implode(';', $c->tags), $c->consent_state->value,
+                        (string) app(PhoneVisibility::class)->show($c->wa_id), $c->username !== null ? "'@".$c->username : '',
+                        ...($withBsuid ? [(string) $c->bsuid] : []), $safe($c->name ?? $c->profile_name), $safe($c->email), implode(';', $c->tags), $c->consent_state->value,
                         // Lists (multi-select) as "a;b", yes/no as true/false — never "Array".
                         ...array_map(fn (string $k) => $safe(match (true) {
                             ! isset($c->custom_fields[$k]) => null,

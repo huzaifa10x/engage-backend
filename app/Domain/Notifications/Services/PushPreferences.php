@@ -26,7 +26,7 @@ final class PushPreferences
             'message' => 'messages',
             'assigned', 'reassigned' => 'assigned',
             'mention' => 'mentions',
-            'channel_disconnected', 'number_quality', 'template_category', 'flow_review' => 'account',
+            'channel_disconnected', 'number_quality', 'template_category', 'flow_review', 'username_revoked' => 'account',
             default => 'alerts',
         };
     }

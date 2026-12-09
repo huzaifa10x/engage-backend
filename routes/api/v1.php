@@ -60,6 +60,7 @@ use App\Http\Controllers\Api\V1\TimelineController;
 use App\Http\Controllers\Api\V1\TrustedDeviceController;
 use App\Http\Controllers\Api\V1\TwoFactorController;
 use App\Http\Controllers\Api\V1\WhatsApp\AccountController as WhatsAppAccountController;
+use App\Http\Controllers\Api\V1\WhatsApp\BusinessUsernameController;
 use App\Http\Controllers\Api\V1\WhatsApp\PhoneNumberController;
 use App\Http\Controllers\Api\V1\WhatsApp\SignupController;
 use App\Http\Middleware\EnsureEmailVerified;
@@ -347,6 +348,14 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
     // Scoped to the member's granted numbers (owners/admins: all).
     Route::get('phone-numbers', [PhoneNumberController::class, 'index'])->name('phone-numbers.index');
     Route::get('phone-numbers/{phoneNumber}', [PhoneNumberController::class, 'show'])->name('phone-numbers.show');
+    // Settings › Numbers › the workspace's own WhatsApp @username, per number (Owners and Admins change it).
+    Route::middleware('can:'.Permission::ChannelsView->value)->group(function () {
+        Route::get('phone-numbers/{phoneNumber}/username', [BusinessUsernameController::class, 'show'])->middleware('throttle:30,1,wa-username-show')->name('phone-numbers.username.show');
+        Route::get('phone-numbers/{phoneNumber}/username/suggestions', [BusinessUsernameController::class, 'suggestions'])->middleware('throttle:30,1,wa-username-suggest')->name('phone-numbers.username.suggestions');
+        Route::post('phone-numbers/{phoneNumber}/username/check', [BusinessUsernameController::class, 'check'])->middleware('throttle:120,1,wa-username-check')->name('phone-numbers.username.check');
+        Route::post('phone-numbers/{phoneNumber}/username', [BusinessUsernameController::class, 'store'])->middleware('throttle:10,1,wa-username-change')->name('phone-numbers.username.store');
+        Route::delete('phone-numbers/{phoneNumber}/username', [BusinessUsernameController::class, 'destroy'])->middleware('throttle:10,1,wa-username-change')->name('phone-numbers.username.destroy');
+    });
     Route::get('phone-numbers/{phoneNumber}/quality', [PhoneNumberController::class, 'quality'])
         ->middleware('can:'.Permission::ChannelsView->value)->name('phone-numbers.quality');
     // Channels → links and QR codes, website buttons (batch 5, item 2).
@@ -627,6 +636,7 @@ Route::middleware(['auth:sanctum', EnsureFreshLogin::class, EnsureEmailVerified:
 
     Route::middleware(['can:'.Permission::InboxReply->value, 'throttle:messaging'])->group(function () {
         Route::post('conversations/{conversation}/messages', [MessageController::class, 'store'])->name('conversations.messages.store');
+        Route::post('conversations/{conversation}/request-phone', [MessageController::class, 'requestPhone'])->name('conversations.request-phone');
         Route::post('conversations/{conversation}/messages/{message}/retry', [MessageController::class, 'retry'])->whereUuid('message')->name('conversations.messages.retry');
         Route::post('conversations/{conversation}/bot/take-over', [ConversationController::class, 'takeOver'])->name('conversations.bot.take-over');
         Route::post('conversations/{conversation}/bot/hand-back', [ConversationController::class, 'handBack'])->name('conversations.bot.hand-back');

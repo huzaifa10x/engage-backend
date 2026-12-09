@@ -18,11 +18,9 @@ final class PayloadBuilder
     public function build(Message $message, ?string $metaMediaId): array
     {
         $contact = $message->contact ?? throw MessagingException::noRecipient();
-        if ($contact->wa_id === null && $contact->bsuid === null) {
-            throw MessagingException::noRecipient();
-        }
 
-        $payload = $contact->recipient() + ['type' => $message->type];
+        // Phone (`to`) or BSUID (`recipient`), checked against the sending number's portfolio.
+        $payload = Addressing::addressFor($contact, $message->phoneNumber) + ['type' => $message->type];
         $content = (array) ($message->content ?? []);
 
         $payload[$message->type] = match ($message->type) {

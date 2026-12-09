@@ -15,7 +15,7 @@ class MessageStatusEvent extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['tenant_id', 'message_id', 'status', 'occurred_at', 'payload'];
+    protected $fillable = ['tenant_id', 'message_id', 'status', 'occurred_at', 'payload', 'participant_user_id'];
 
     protected function casts(): array
     {

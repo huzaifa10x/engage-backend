@@ -425,7 +425,7 @@ final class ManageCampaigns
      * Each excluded contact is counted under the first reason that applies, in this order.
      *
      * @param  array{match?: string, rules?: array<int, array<string, mixed>>, tag?: ?string, filter?: mixed}|null  $audience
-     * @return array{matched: int, eligible: int, excluded: array<string, int>, consent: ?array{opted_in: int, unknown: int, opted_out: int}}
+     * @return array{matched: int, eligible: int, excluded: array<string, int>, consent: ?array{opted_in: int, unknown: int, opted_out: int}, split: array{has_phone: int, username_only: int}}
      */
     public function counts(?array $audience, ?string $category, bool $optedInOnly = false, ?string $numberId = null): array
     {
@@ -434,6 +434,12 @@ final class ManageCampaigns
         $state = $this->consentSql($numberId);
         $withNumber = fn () => $this->audienceQuery($audience)->where(fn (Builder $w) => $w->whereNotNull('wa_id')->orWhereNotNull('bsuid'));
         $excluded = ['no_number' => $matched - $withNumber()->count(), 'opted_out' => 0, 'stopped_marketing' => 0, 'frequency_cap' => 0];
+        // Username customers: "Needs a phone number" for authentication templates, and a BSUID of
+        // another business portfolio can't be reached from this number.
+        $excluded['needs_phone'] = strtoupper((string) $category) === 'AUTHENTICATION' ? $withNumber()->whereNull('wa_id')->count() : 0;
+        $portfolio = self::portfolioOf($numberId);
+        $excluded['other_portfolio'] = $portfolio === null ? 0 : $withNumber()->whereNull('wa_id')->whereNotNull('bsuid_portfolio_id')->where('bsuid_portfolio_id', '<>', $portfolio)
+            ->when($excluded['needs_phone'] > 0, fn (Builder $q) => $q->whereRaw('false'))->count();
         /** @var ?array{opted_in: int, unknown: int, opted_out: int} $consent */
         $consent = null;
         if (strtoupper((string) $category) === 'MARKETING') {
@@ -450,10 +456,13 @@ final class ManageCampaigns
                 $excluded['other_number'] = $withNumber()->whereRaw("{$state[0]} <> ?", [...$state[1], ConsentState::OptedOut->value])
                     ->where('marketing_opted_out', false)->whereRaw($sql, $b)->count();
             }
-            $excluded['frequency_cap'] = max(0, $matched - $eligible - $excluded['no_number'] - $excluded['opted_out'] - $excluded['stopped_marketing'] - $excluded['no_consent_record'] - ($excluded['other_number'] ?? 0));
+            $excluded['frequency_cap'] = max(0, $matched - $eligible - $excluded['no_number'] - $excluded['opted_out'] - $excluded['stopped_marketing'] - $excluded['no_consent_record'] - ($excluded['other_number'] ?? 0) - $excluded['other_portfolio']);
         }
+        // The preview splits who will receive it: customers with a phone, and username-only customers (BSUID).
+        $usernameOnly = $this->eligibleQuery($audience, $category, $optedInOnly, $numberId)->whereNull('wa_id')->count();
 
-        return ['matched' => $matched, 'eligible' => $eligible, 'excluded' => $excluded, 'consent' => $consent];
+        return ['matched' => $matched, 'eligible' => $eligible, 'excluded' => $excluded, 'consent' => $consent,
+            'split' => ['has_phone' => $eligible - $usernameOnly, 'username_only' => $usernameOnly]];
     }
 
     /**
@@ -545,6 +554,11 @@ final class ManageCampaigns
                 CASE WHEN EXISTS (SELECT 1 FROM contact_consents cx WHERE cx.contact_id = contacts.id) THEN 'unknown' ELSE contacts.consent_state END)", [$numberId]];
     }
 
+    private static function portfolioOf(?string $numberId): ?string
+    {
+        return $numberId === null ? null : PhoneNumber::query()->whereKey($numberId)->value('portfolio_id');
+    }
+
     /**
      * The SQL twin of Contact::campaignBlocker(), for counting before launch.
      *
@@ -555,6 +569,13 @@ final class ManageCampaigns
     {
         $query = $this->audienceQuery($audience)
             ->where(fn (Builder $w) => $w->whereNotNull('wa_id')->orWhereNotNull('bsuid'));
+        // Authentication templates need the phone; a BSUID reaches only numbers of its own portfolio.
+        if (strtoupper((string) $category) === 'AUTHENTICATION') {
+            $query->whereNotNull('wa_id');
+        }
+        if (($portfolio = self::portfolioOf($numberId)) !== null) {
+            $query->whereNot(fn (Builder $w) => $w->whereNull('wa_id')->whereNotNull('bsuid_portfolio_id')->where('bsuid_portfolio_id', '<>', $portfolio));
+        }
 
         if (strtoupper((string) $category) === 'MARKETING') {
             // Unknown and opted-in contacts receive marketing; never anyone who opted out (STOP) or

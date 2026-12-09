@@ -16,6 +16,7 @@ use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Services\ConsentAutoReply;
 use App\Domain\Messaging\Services\ConsentService;
+use App\Domain\Messaging\Services\ContactSearch;
 use App\Domain\Tenancy\Models\TenantMembership;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Timeline\Enquiry;
@@ -118,7 +119,7 @@ final class ContactController extends Controller
                 $q->where(fn ($w) => $w
                     ->where('name', 'ilike', "%{$term}%")
                     ->orWhere('profile_name', 'ilike', "%{$term}%")
-                    ->orWhere('username', 'ilike', "%{$term}%")
+                    ->tap(fn ($w) => ContactSearch::orIdentity($w, $term))
                     ->orWhere('email', 'ilike', "%{$term}%")
                     ->orWhere('company', 'ilike', "%{$term}%")
                     // The engageX ID shown on the record (EX- and the end of the contact's id).

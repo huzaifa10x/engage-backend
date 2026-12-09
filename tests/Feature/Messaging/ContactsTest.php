@@ -35,7 +35,7 @@ final class ContactsTest extends TestCase
 
         // Nothing is deleted from the record screens: only the Owner's legal deletion request erases a contact.
         $this->deleteJson("/api/v1/contacts/{$id}")->assertStatus(405);
-        $this->postJson('/api/v1/data/contact-erasures', ['contact_id' => $id, 'reason' => 'The customer asked us to delete their data', 'confirm' => 'ERASE'])->assertNoContent();
+        $this->postJson('/api/v1/data/contact-erasures', ['contact_id' => $id, 'reason' => 'The customer asked us to delete their data', 'confirm' => 'ERASE'])->assertOk()->assertJsonPath('success', true);
         $this->getJson("/api/v1/contacts/{$id}")->assertNotFound();
 
         // Re-adding a deleted number restores the same contact (history stays attached).

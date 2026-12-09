@@ -24,7 +24,8 @@ final class PruneWebhooks extends Command
         // Customers' webhook delivery log (Developer → Logs): 30 days is enough to debug and resend.
         $context->bypass(fn () => DB::table('webhook_endpoint_deliveries')->where('created_at', '<', now()->subDays(30))->delete());
 
-        $retention = (int) config('engage.meta.webhook_retention_days', 90);
+        // At least 30 days: BSUID–phone pairs are re-read from them if matching had a bug (engage:contacts:backfill-bsuid).
+        $retention = max(30, (int) config('engage.meta.webhook_retention_days', 90));
         $dropped = $partitions->dropOlderThan('webhook_inbound_log', CarbonImmutable::now('UTC')->subDays($retention));
 
         $this->components->info(sprintf('Dedup keys expired: %d. Partitions dropped: %s', $expired, $dropped ? implode(', ', $dropped) : 'none'));

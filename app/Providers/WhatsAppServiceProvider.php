@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Webhooks\Handlers\AccountUpdateHandler;
+use App\Domain\Webhooks\Handlers\BusinessUsernameUpdatesHandler;
 use App\Domain\Webhooks\Handlers\CoexistenceSyncHandler;
 use App\Domain\Webhooks\Handlers\ContactUpdatesHandler;
 use App\Domain\Webhooks\Handlers\MessageEchoesHandler;
@@ -45,6 +46,7 @@ final class WhatsAppServiceProvider extends ServiceProvider
             $app->make(MessageEchoesHandler::class),
             $app->make(ContactUpdatesHandler::class),
             $app->make(TemplateUpdatesHandler::class),
+            $app->make(BusinessUsernameUpdatesHandler::class),
         ]));
     }
 

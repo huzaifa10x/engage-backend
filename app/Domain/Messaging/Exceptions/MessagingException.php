@@ -61,6 +61,16 @@ final class MessagingException extends DomainException
         return new self("This attachment cannot be sent as {$expected}. Choose a supported {$expected} file.", ErrorCode::ValidationFailed, 422);
     }
 
+    public static function crossPortfolio(): self
+    {
+        return new self('This customer can only be reached by their WhatsApp user ID, which belongs to another business portfolio. Send from a number in the same portfolio as the chat they started.', ErrorCode::ValidationFailed, 422, ['reason' => 'cross_portfolio']);
+    }
+
+    public static function retiredBsuid(): self
+    {
+        return new self('This WhatsApp user ID is no longer in use: the customer changed their WhatsApp number. Messages go to their new ID.', ErrorCode::ValidationFailed, 422, ['reason' => 'retired_user_id']);
+    }
+
     public static function noRecipient(): self
     {
         return new self('This contact has no WhatsApp phone number or user ID to message.', ErrorCode::ValidationFailed, 422);

@@ -27,6 +27,7 @@ final class PublicPayload
             'id' => $contact->id,
             'phone' => $contact->wa_id !== null ? '+'.$contact->wa_id : null,
             'name' => $contact->name ?? $contact->profile_name,
+            'username' => $contact->username,
             'email' => $contact->email,
             'tags' => $contact->tags,
             'attributes' => (object) ($contact->custom_fields ?? []),

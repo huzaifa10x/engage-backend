@@ -40,12 +40,17 @@ final class SegmentQuery
         'phone_number' => ['is', 'is_not'],       // WhatsApp number ids the contact has a chat on
         'owner' => ['is', 'is_not'],              // membership ids, "none" = no contact owner
         'last_marketing_at' => self::DATE,
+        // Usernames and BSUID: "Phone number: known / hidden", "Has a WhatsApp username", and the
+        // country (taken from the BSUID prefix when there is no phone, so AE, SA … still work).
+        'phone_known' => ['is'],                  // known | hidden
+        'has_username' => ['is'],                 // yes | no
+        'country' => ['is', 'is_not'],            // country codes (or names typed on the record)
     ];
 
     /** Conditions where several values can be ticked: the contact matches any of them. */
-    private const LISTS = ['tags', 'consent_state', 'source', 'deal_stage', 'lost_reason', 'phone_number', 'owner'];
+    private const LISTS = ['tags', 'consent_state', 'source', 'deal_stage', 'lost_reason', 'phone_number', 'owner', 'country'];
 
-    private const CHOICES = ['bought' => ['yes', 'no'], 'window' => ['open', 'closed']];
+    private const CHOICES = ['bought' => ['yes', 'no'], 'window' => ['open', 'closed'], 'phone_known' => ['known', 'hidden'], 'has_username' => ['yes', 'no']];
 
     /** Custom fields: text / number / yes-no / select values, dates (YYYY-MM-DD) and multi-select lists. */
     private const ATTRIBUTE_OPS = ['equals', 'not_equals', 'contains', 'gt', 'lt', 'before', 'after', 'includes', 'is_empty', 'is_not_empty'];
@@ -246,6 +251,21 @@ final class SegmentQuery
                 return;
             case 'window':
                 $exists($q, fn (QueryBuilder $c) => $c->from('conversations as cv')->whereColumn('cv.contact_id', 'contacts.id')->where('cv.window_expires_at', '>', now()), $value === 'closed');
+
+                return;
+            case 'phone_known':
+                $value === 'hidden' ? $q->whereNull('wa_id') : $q->whereNotNull('wa_id');
+
+                return;
+            case 'has_username':
+                $value === 'no' ? $q->where(fn (Builder $w) => $w->whereNull('username')->orWhere('username', '')) : $q->whereNotNull('username')->where('username', '<>', '');
+
+                return;
+            case 'country':
+                $codes = array_map(fn (string $c) => mb_strtoupper(trim($c)), $list);
+                $negate
+                    ? $q->where(fn (Builder $w) => $w->whereNull('country')->orWhereRaw('upper(trim(country)) <> ALL (?::text[])', [$this->pgArray($codes)]))
+                    : $q->whereRaw('upper(trim(country)) = ANY (?::text[])', [$this->pgArray($codes)]);
 
                 return;
             case 'phone_number':

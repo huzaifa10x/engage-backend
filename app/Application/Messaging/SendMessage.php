@@ -14,6 +14,7 @@ use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\Media;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\Addressing;
 use App\Domain\Messaging\Services\AutoAssign;
 use App\Domain\Messaging\Services\ConversationTracker;
 use App\Domain\Messaging\Services\MessagingLimits;
@@ -87,9 +88,8 @@ final class SendMessage
             && ! ($data['type'] === 'template' && in_array($category, ['UTILITY', 'AUTHENTICATION'], true))) {
             throw MessagingException::optedOut();
         }
-        if ($contact->wa_id === null && $contact->bsuid === null) {
-            throw MessagingException::noRecipient();
-        }
+        // Phone or BSUID; a BSUID-only contact of another portfolio is refused here, before anything is queued.
+        Addressing::addressFor($contact, $number);
         // Free-form needs the 24-hour window, whatever the consent state; templates do not.
         if ($freeForm && ! $conversation->isWindowOpen()) {
             throw MessagingException::windowClosed();

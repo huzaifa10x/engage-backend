@@ -263,6 +263,63 @@ final class GraphClient
         ];
     }
 
+    /**
+     * DELETE /<PHONE_NUMBER_ID>/contact_book?bsuid= : Meta stops attaching the customer's phone to
+     * their BSUID in this portfolio's contact book (contact erasure).
+     */
+    public function deleteContactBookEntry(string $phoneNumberId, string $bsuid, string $token): bool
+    {
+        return (bool) ($this->send('DELETE', "{$phoneNumberId}/contact_book", $token, query: ['bsuid' => $bsuid])['success'] ?? false);
+    }
+
+    /**
+     * GET /<PHONE_NUMBER_ID>/username: the business's @username on this number and its state.
+     *
+     * @return array{username: ?string, status: ?string}
+     */
+    public function getBusinessUsername(string $phoneNumberId, string $token): array
+    {
+        $body = $this->send('GET', "{$phoneNumberId}/username", $token);
+        $row = isset($body['data'][0]) && is_array($body['data'][0]) ? $body['data'][0] : $body;
+
+        return [
+            'username' => isset($row['username']) && is_string($row['username']) && $row['username'] !== '' ? $row['username'] : null,
+            'status' => isset($row['status']) && is_string($row['status']) ? strtolower($row['status']) : null,
+        ];
+    }
+
+    /**
+     * GET /<PHONE_NUMBER_ID>/username_suggestions: names Meta reserved for this business.
+     *
+     * @return list<string>
+     */
+    public function getBusinessUsernameSuggestions(string $phoneNumberId, string $token): array
+    {
+        $body = $this->send('GET', "{$phoneNumberId}/username_suggestions", $token);
+        $rows = (array) ($body['data'] ?? $body['suggestions'] ?? $body['username_suggestions'] ?? []);
+
+        return array_values(array_filter(array_map(fn ($r) => is_array($r) ? (string) ($r['username'] ?? '') : (is_string($r) ? $r : ''), $rows), fn ($u) => $u !== ''));
+    }
+
+    /**
+     * POST /<PHONE_NUMBER_ID>/username {username, transfer_action}: claims or requests a username.
+     * transfer_action "force_transfer" moves it from another number of the same portfolio.
+     *
+     * @return ?string the new status: approved | reserved
+     */
+    public function setBusinessUsername(string $phoneNumberId, string $username, bool $forceTransfer, string $token): ?string
+    {
+        $body = $this->send('POST', "{$phoneNumberId}/username", $token, ['username' => $username, 'transfer_action' => $forceTransfer ? 'force_transfer' : 'none']);
+
+        return isset($body['status']) && is_string($body['status']) ? strtolower($body['status']) : null;
+    }
+
+    /** DELETE /<PHONE_NUMBER_ID>/username: releases the number's username. */
+    public function deleteBusinessUsername(string $phoneNumberId, string $token): bool
+    {
+        return (bool) ($this->send('DELETE', "{$phoneNumberId}/username", $token)['success'] ?? true);
+    }
+
     /** POST /<PHONE_NUMBER_ID>/messages {status: read} — blue ticks for an inbound message. */
     public function markRead(string $phoneNumberId, string $wamid, string $token): bool
     {

@@ -17,6 +17,7 @@ use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\ConversationNote;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\ContactRequests;
 use App\Domain\Messaging\Services\InboxTools;
 use App\Domain\Messaging\Services\MessagingLimits;
 use App\Domain\Tenancy\Models\TenantMembership;
@@ -60,6 +61,24 @@ final class MessageController extends Controller
         $this->access->ensureCanSeeChat($this->membership(), $conversation);
 
         $message = $send->toConversation($conversation, $this->payload($request), MessageOrigin::Agent, $this->membership(), $this->idempotencyKey($request));
+
+        return MessageResource::make($message->load('media'))->response()->setStatusCode(202);
+    }
+
+    /**
+     * "Ask for phone number": Meta's share-contact-info button, only while this chat's customer has
+     * their phone hidden (a WhatsApp username). Agents choose the body text; the button is fixed.
+     */
+    public function requestPhone(Request $request, Conversation $conversation, SendMessage $send): JsonResponse
+    {
+        $this->access->ensureCanSeeChat($this->membership(), $conversation);
+        $data = $request->validate(['body' => ['nullable', 'string', 'max:1024']]);
+        $contact = Contact::query()->findOrFail($conversation->contact_id);
+        if (! ContactRequests::canAsk($contact, (string) $conversation->phone_number_id)) {
+            throw ValidationException::withMessages(['body' => 'This customer’s phone number is already known.']);
+        }
+
+        $message = $send->toConversation($conversation, ContactRequests::payload($data['body'] ?? null), MessageOrigin::Agent, $this->membership(), $this->idempotencyKey($request));
 
         return MessageResource::make($message->load('media'))->response()->setStatusCode(202);
     }

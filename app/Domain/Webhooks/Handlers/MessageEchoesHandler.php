@@ -44,7 +44,7 @@ final class MessageEchoesHandler implements WebhookHandler
                 isset($raw['to']) ? (string) $raw['to'] : null,
                 isset($raw['to_user_id']) ? (string) $raw['to_user_id'] : null,
             );
-            $contact = $this->contacts->resolve($identity, 'echo');
+            $contact = $this->contacts->resolve($identity, 'echo', $number);
             if ($contact !== null) {
                 $this->recorder->record($number, $contact, $raw, MessageOrigin::AppEcho);
             }

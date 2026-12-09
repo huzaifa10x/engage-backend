@@ -74,10 +74,11 @@ final class DataExports
 
         return match ($kind) {
             'contacts' => [
-                ['id', 'phone', 'name', 'whatsapp_name', 'email', 'tags', 'consent', 'marketing_opted_out', 'stage', 'source', 'attributes', 'created_at', 'last_message_at'],
+                // Workspace exports are the Owner's alone (an admin), so they carry the BSUID too.
+                ['id', 'phone', 'username', 'whatsapp_user_id', 'name', 'whatsapp_name', 'email', 'tags', 'consent', 'marketing_opted_out', 'stage', 'source', 'attributes', 'created_at', 'last_message_at'],
                 fn () => DB::table('contacts')->leftJoin('crm_stages', 'crm_stages.id', '=', 'contacts.stage_id')->whereNull('contacts.deleted_at')
                     ->select(['contacts.*', 'crm_stages.name as stage_name'])->orderBy('contacts.created_at')->orderBy('contacts.id'),
-                fn (object $c) => [$c->id, $phone($c->wa_id), $c->name, $c->profile_name, $c->email, trim((string) $c->tags, '{}'), $c->consent_state,
+                fn (object $c) => [$c->id, $phone($c->wa_id), $c->username !== null ? '@'.$c->username : null, $c->bsuid, $c->name, $c->profile_name, $c->email, trim((string) $c->tags, '{}'), $c->consent_state,
                     $c->marketing_opted_out ? 'yes' : 'no', $c->stage_name, $c->source, $c->custom_fields, $at($c->created_at), $at($c->last_inbound_at)],
             ],
             'enquiries' => [

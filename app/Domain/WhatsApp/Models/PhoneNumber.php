@@ -49,6 +49,7 @@ use Illuminate\Support\Carbon;
  * @property ?Carbon $billing_confirmed_at
  * @property ?list<string> $health_problems
  * @property ?Carbon $health_checked_at
+ * @property ?string $portfolio_id the business portfolio (meta_business_id): BSUIDs belong to one portfolio
  * @property ?WabaAccount $wabaAccount
  */
 class PhoneNumber extends Model
@@ -61,10 +62,20 @@ class PhoneNumber extends Model
         'is_official_business_account', 'is_on_biz_app', 'status', 'onboarding_type', 'coexistence_status',
         'app_sync_started_at', 'app_sync_expires_at', 'max_mps', 'capabilities', 'pin_secret_id', 'registered_at', 'last_synced_at',
         'oba_status', 'register_locked_until', 'test_wamid', 'test_sent_at', 'test_delivered_at', 'last_webhook_at',
-        'billing_confirmed_by', 'billing_confirmed_at', 'health_problems', 'health_checked_at',
+        'billing_confirmed_by', 'billing_confirmed_at', 'health_problems', 'health_checked_at', 'portfolio_id',
     ];
 
     protected $hidden = ['pin_secret_id'];
+
+    /** A number takes its WhatsApp account's business portfolio (BSUIDs are scoped to it). */
+    protected static function booted(): void
+    {
+        static::saving(function (PhoneNumber $number): void {
+            if ($number->portfolio_id === null && (string) $number->waba_account_id !== '') {
+                $number->portfolio_id = WabaAccount::query()->whereKey($number->waba_account_id)->value('meta_business_id');
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -74,6 +85,7 @@ class PhoneNumber extends Model
             'coexistence_status' => CoexistenceStatus::class,
             'is_official_business_account' => 'boolean',
             'is_on_biz_app' => 'boolean',
+            'business_username_checked_at' => 'datetime',
             'capabilities' => 'array',
             'conversational_automation' => 'array',
             'max_mps' => 'integer',

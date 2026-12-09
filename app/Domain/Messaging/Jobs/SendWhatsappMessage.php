@@ -10,6 +10,7 @@ use App\Domain\Messaging\Enums\MessageStatus;
 use App\Domain\Messaging\Events\MessageStored;
 use App\Domain\Messaging\Exceptions\MessagingException;
 use App\Domain\Messaging\Models\Message;
+use App\Domain\Messaging\Services\ContactResolver;
 use App\Domain\Messaging\Services\MediaStorage;
 use App\Domain\Messaging\Services\MessagingLimits;
 use App\Domain\Messaging\Services\PayloadBuilder;
@@ -210,12 +211,10 @@ final class SendWhatsappMessage implements ShouldQueue
         ReplyState::accepted($message);
 
         // Learn identifiers Meta returns (phone for a BSUID send, or vice versa).
+        // contacts[].user_id is saved even for phone sends, so the BSUID is known before the customer writes.
         $contact = $message->contact;
         if ($contact !== null) {
-            $contact->forceFill(array_filter([
-                'wa_id' => $contact->wa_id ?? $result['wa_id'],
-                'bsuid' => $contact->bsuid ?? $result['user_id'],
-            ]))->save();
+            app(ContactResolver::class)->learnFromSend($contact, $number, $result['wa_id'] ?? null, $result['user_id'] ?? null);
         }
 
         MessageStored::dispatch($message, false);

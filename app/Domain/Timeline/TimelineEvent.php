@@ -37,7 +37,7 @@ class TimelineEvent extends Model
     /** Types, grouped as the history's filters show them. */
     public const GROUPS = [
         'messages' => ['message.received', 'message.sent'],
-        'enquiries' => ['enquiry.started', 'enquiry.source_confirmed', 'contact.created'],
+        'enquiries' => ['enquiry.started', 'enquiry.source_confirmed', 'contact.created', 'contact.number_changed', 'contact.phone_shared'],
         'tags' => ['tag.added', 'tag.removed'],
         'flows' => ['flow.started', 'flow.step', 'flow.answer', 'flow.ended', 'form.submitted'],
         'team' => ['conversation.assigned', 'conversation.closed', 'conversation.reopened'],

@@ -85,11 +85,16 @@ final class ManageContacts
         return $contact;
     }
 
-    /** Removes the contact's data (batch 6, item 14): see EraseContact. */
-    public function delete(Contact $contact): void
+    /**
+     * Removes the contact's data (batch 6, item 14): see EraseContact.
+     *
+     * @return array{success: bool, removed: int, failed: int} Meta's contact-book result
+     */
+    public function delete(Contact $contact): array
     {
         $this->audit->record('contact.deleted', $contact);
-        app(EraseContact::class)->erase($contact);
+
+        return app(EraseContact::class)->erase($contact);
     }
 
     /**

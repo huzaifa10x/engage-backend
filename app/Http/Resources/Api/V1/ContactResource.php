@@ -12,6 +12,7 @@ use App\Domain\Growth\GrowthSettings;
 use App\Domain\Growth\Services\Acquisition;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Services\ContactConsents;
+use App\Domain\Messaging\Services\PhoneSightings;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -26,6 +27,8 @@ final class ContactResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
+        $shown = PhoneSightings::visibleOn($this->resource, $this->resource->viewedOnNumberId);
+
         return [
             'id' => $this->id,
             'display_name' => $this->displayName(),
@@ -33,10 +36,23 @@ final class ContactResource extends JsonResource
             'profile_name' => $this->profile_name,
             'username' => $this->username,
             // Masked for teammates who may not see phone numbers (item 13).
-            'phone' => app(PhoneVisibility::class)->show($this->wa_id),
-            'wa_id' => app(PhoneVisibility::class)->canSee() ? $this->wa_id : null,
-            'phone_hidden' => $this->wa_id !== null && ! app(PhoneVisibility::class)->canSee(),
-            'bsuid' => $this->bsuid,
+            'phone' => $shown ? app(PhoneVisibility::class)->show($this->wa_id) : null,
+            'wa_id' => $shown && app(PhoneVisibility::class)->canSee() ? $this->wa_id : null,
+            'phone_hidden' => $shown && $this->wa_id !== null && ! app(PhoneVisibility::class)->canSee(),
+            // Usernames and BSUID: false when WhatsApp did not share a phone ("Phone hidden": the
+            // customer uses a username; replies still work through their BSUID). Inside a chat, the
+            // phone shows only within 30 days of a chat on that number.
+            'phone_known' => $shown,
+            'phone_source' => $this->phone_source,
+            'username_seen_at' => $this->username_seen_at?->toIso8601String(),
+            'reachable' => $this->wa_id !== null || $this->bsuid !== null,
+            // The raw BSUID never appears in lists, headers or search: only in the contact's
+            // collapsed "Technical IDs" (contact and chat detail), for support.
+            'technical_ids' => $this->when($request->routeIs('*contacts.show', '*conversations.show'), fn () => [
+                'bsuid' => $this->bsuid,
+                'parent_bsuid' => $this->parent_bsuid,
+                'previous_bsuids' => array_column($this->bsuid_history ?? [], 'bsuid'),
+            ]),
             'email' => $this->email,
             'attributes' => (object) ($this->custom_fields ?? []),
             'tags' => $this->tags,

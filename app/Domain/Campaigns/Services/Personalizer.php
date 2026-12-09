@@ -8,8 +8,12 @@ use App\Domain\Messaging\Models\Contact;
 
 /**
  * Fills per-contact tokens inside a template variable value:
- *   {{name}} {{first_name}} {{phone}} {{email}} {{attr.<field key>}}
+ *   {{name}} {{first_name}} {{username}} {{phone}} {{email}} {{attr.<field key>}}
  * with an optional fallback after a pipe: {{first_name|there}}.
+ *
+ * Names fall back in this order (Usernames and BSUID brief, III.3): the saved first name → the
+ * WhatsApp profile name → the username without the @ → the template's default text. Meta allows
+ * usernames instead of profile names for personalisation.
  */
 final class Personalizer
 {
@@ -31,11 +35,14 @@ final class Personalizer
 
     private function token(string $token, Contact $contact): string
     {
-        $name = trim((string) ($contact->name ?? $contact->profile_name ?? ''));
+        $saved = trim((string) $contact->name);
+        $profile = trim((string) $contact->profile_name);
+        $username = ltrim(trim((string) $contact->username), '@');
 
         return match (true) {
-            $token === 'name' => $name,
-            $token === 'first_name' => (string) strtok($name, ' '),
+            $token === 'name' => $saved !== '' ? $saved : ($profile !== '' ? $profile : $username),
+            $token === 'first_name' => $saved !== '' ? (string) strtok($saved, ' ') : ($profile !== '' ? (string) strtok($profile, ' ') : $username),
+            $token === 'username' => $username,
             $token === 'phone' => $contact->wa_id !== null ? '+'.$contact->wa_id : '',
             $token === 'email' => (string) $contact->email,
             str_starts_with($token, 'attr.') => (string) (($contact->custom_fields ?? [])[substr($token, 5)] ?? ''),

@@ -220,7 +220,7 @@ final class CoexistenceImport
             $contact = $this->contacts->resolve(new ContactIdentity(
                 isset($payload['phone_number']) ? preg_replace('/\D+/', '', (string) $payload['phone_number']) : null,
                 isset($payload['user_id']) ? (string) $payload['user_id'] : null,
-            ), 'app_sync');
+            ), 'app_sync', $number);
             if ($contact !== null && $contact->name === null && ! empty($payload['full_name'])) {
                 $contact->forceFill(['name' => mb_substr((string) $payload['full_name'], 0, 190)])->save();
             }
@@ -239,7 +239,7 @@ final class CoexistenceImport
         $cacheKey = $threadUser ?? ($identity->waId ?? $identity->bsuid ?? null);
         $contact = $cacheKey !== null && isset($this->contactCache[$cacheKey])
             ? $this->contactCache[$cacheKey]
-            : $this->contacts->resolve($identity, 'history');
+            : $this->contacts->resolve($identity, 'history', $number);
         if ($contact !== null) {
             if ($cacheKey !== null) {
                 $this->contactCache[$cacheKey] = $contact;

@@ -98,7 +98,7 @@ final class DataController extends Controller
      * Their chats, messages, timeline and enquiries are erased; payments are kept without their details,
      * and an opted-out number is kept only to never message it again.
      */
-    public function eraseContact(Request $request, ManageContacts $contacts): Response
+    public function eraseContact(Request $request, ManageContacts $contacts): JsonResponse
     {
         $this->ownerOnly();
         $data = $request->validate([
@@ -111,9 +111,10 @@ final class DataController extends Controller
         }
         $contact = Contact::query()->findOrFail($data['contact_id']);
         $this->audit->record('contact.erasure_requested', $contact, meta: ['reason' => $data['reason']]);
-        $contacts->delete($contact);
+        $book = $contacts->delete($contact);
 
-        return response()->noContent();
+        // success: the person's data is erased; contact_book: Meta's contact-book entries for their BSUIDs.
+        return response()->json(['success' => true, 'contact_book' => $book]);
     }
 
     /** Exports and deleting the workspace are the Owner's alone. */

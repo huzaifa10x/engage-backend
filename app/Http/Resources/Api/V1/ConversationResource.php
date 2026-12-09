@@ -84,7 +84,8 @@ final class ConversationResource extends JsonResource
                 // Whether a normal message can be sent now (window open, and for an opted-out contact: they wrote after opting out).
                 'replies_allowed' => $this->relationLoaded('contact') && $this->contact !== null ? $this->acceptsFreeFormFrom($this->contact) : $this->isWindowOpen(),
             ],
-            'contact' => ContactResource::make($this->whenLoaded('contact')),
+            // Inside a chat, the contact's phone follows this number's 30-day rule (usernames).
+            'contact' => ContactResource::make($this->whenLoaded('contact', fn () => tap($this->contact, fn ($c) => $c !== null ? $c->viewedOnNumberId = (string) $this->phone_number_id : null))),
             'phone_number' => $this->whenLoaded('phoneNumber', fn () => [
                 'id' => $this->phoneNumber?->id,
                 'display_phone_number' => $this->phoneNumber?->display_phone_number,

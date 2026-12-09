@@ -37,12 +37,16 @@ final class MergeContacts
 
     public function __construct(private readonly AuditLogger $audit) {}
 
-    public function merge(Contact $keep, Contact $drop): void
+    /**
+     * @param  bool  $automatic  a webhook proved they are one person (the phone-only contact and the
+     *                           username contact): the older, kept contact's consent wins.
+     */
+    public function merge(Contact $keep, Contact $drop, bool $automatic = false): void
     {
         if ($keep->id === $drop->id || $keep->tenant_id !== $drop->tenant_id) {
             return;
         }
-        DB::transaction(function () use ($keep, $drop) {
+        DB::transaction(function () use ($keep, $drop, $automatic) {
             $this->conversations($keep, $drop);
             $this->deals($keep, $drop);
             DB::table('campaign_recipients')->where('contact_id', $drop->id)
@@ -54,18 +58,33 @@ final class MergeContacts
                 }
             }
             DB::table('growth_evidence')->where('crm_contact_id', $drop->id)->update(['crm_contact_id' => $keep->id]);
-            $this->consents($keep, $drop);
+            $this->consents($keep, $drop, $automatic);
             $this->timeline($keep, $drop);
             $this->details($keep, $drop);
 
-            $this->audit->record('contact.merged', $keep, before: ['merged_contact_id' => $drop->id, 'wa_id' => $drop->wa_id, 'name' => $drop->name ?? $drop->profile_name]);
+            $this->audit->record('contact.merged', $keep, before: ['merged_contact_id' => $drop->id, 'wa_id' => $drop->wa_id, 'name' => $drop->name ?? $drop->profile_name],
+                meta: $automatic ? ['how' => 'automatic', 'reason' => 'WhatsApp sent the phone and the WhatsApp user ID together'] : []);
             // The duplicate goes. Its number and WhatsApp id are released (unique per workspace); a contact
             // always keeps an identity, so it is marked as merged into the kept one, which can't be messaged.
-            $bsuid = $drop->bsuid;
+            $identity = $drop->only(['wa_id', 'phone_source', 'bsuid', 'bsuid_portfolio_id', 'bsuid_history', 'parent_bsuid', 'username', 'username_seen_at']);
             $drop->forceFill(['wa_id' => null, 'bsuid' => 'merged:'.$keep->id.':'.$drop->id, 'parent_bsuid' => null, 'current_enquiry_id' => null])->saveQuietly();
             $drop->delete();
-            if ($keep->bsuid === null && $bsuid !== null && ! str_starts_with($bsuid, 'merged:')) {
-                $keep->forceFill(['bsuid' => $bsuid])->save();
+            // The kept contact takes the identifiers it lacks: the phone, the BSUID (with its portfolio and history).
+            $fill = [];
+            if ($keep->wa_id === null && $identity['wa_id'] !== null) {
+                $fill += ['wa_id' => $identity['wa_id'], 'phone_source' => $identity['phone_source']];
+            }
+            if ($keep->bsuid === null && $identity['bsuid'] !== null && ! str_starts_with((string) $identity['bsuid'], 'merged:')) {
+                $fill += ['bsuid' => $identity['bsuid'], 'bsuid_portfolio_id' => $identity['bsuid_portfolio_id'], 'parent_bsuid' => $identity['parent_bsuid']];
+            }
+            if ($identity['bsuid_history'] !== null) {
+                $fill['bsuid_history'] = [...($keep->bsuid_history ?? []), ...$identity['bsuid_history']];
+            }
+            if ($identity['username'] !== null && ($keep->username_seen_at === null || ($identity['username_seen_at'] !== null && $identity['username_seen_at']->gt($keep->username_seen_at)))) {
+                $fill += ['username' => $identity['username'], 'username_seen_at' => $identity['username_seen_at']];
+            }
+            if ($fill !== []) {
+                $keep->forceFill($fill)->save();
             }
         });
     }
@@ -110,11 +129,13 @@ final class MergeContacts
         DB::table('enquiries')->where('contact_id', $drop->id)->update(['contact_id' => $keep->id, 'number' => DB::raw('number + '.$offset)]);
     }
 
-    private function consents(Contact $keep, Contact $drop): void
+    private function consents(Contact $keep, Contact $drop, bool $keepWins = false): void
     {
         foreach (DB::table('contact_consents')->where('contact_id', $drop->id)->get() as $row) {
             $mine = DB::table('contact_consents')->where('contact_id', $keep->id)->where('phone_number_id', $row->phone_number_id)->first();
-            if ($mine === null) {
+            if ($mine !== null && $keepWins) {
+                DB::table('contact_consents')->where('id', $row->id)->delete();
+            } elseif ($mine === null) {
                 DB::table('contact_consents')->where('id', $row->id)->update(['contact_id' => $keep->id]);
             } elseif (strcmp((string) $row->changed_at, (string) $mine->changed_at) > 0) {
                 DB::table('contact_consents')->where('id', $mine->id)->delete();

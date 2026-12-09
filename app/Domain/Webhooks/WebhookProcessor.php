@@ -24,7 +24,7 @@ final class WebhookProcessor
 {
     /** Stored now, processed by a later module (replay once it ships). */
     public const DEFERRED_FIELDS = [
-        'calls', 'payment_configuration_update', 'flows', 'security', 'business_username_updates',
+        'calls', 'payment_configuration_update', 'flows', 'security',
     ];
 
     /** @var array<string, WebhookHandler> */

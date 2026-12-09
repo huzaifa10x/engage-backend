@@ -50,6 +50,16 @@ class WabaAccount extends Model
         'connection_type', 'platform_token_id', 'subscription_checked_at',
     ];
 
+    /** The account's numbers follow its business portfolio (PhoneNumber::$portfolio_id). */
+    protected static function booted(): void
+    {
+        static::saved(function (WabaAccount $waba): void {
+            if ($waba->wasChanged('meta_business_id') && $waba->meta_business_id !== null) {
+                PhoneNumber::query()->where('waba_account_id', $waba->id)->update(['portfolio_id' => $waba->meta_business_id]);
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [

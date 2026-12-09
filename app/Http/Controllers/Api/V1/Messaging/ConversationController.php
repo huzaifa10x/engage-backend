@@ -20,6 +20,7 @@ use App\Domain\Messaging\Models\Conversation;
 use App\Domain\Messaging\Models\InboxTeam;
 use App\Domain\Messaging\Models\Message;
 use App\Domain\Messaging\Services\AssignmentReason;
+use App\Domain\Messaging\Services\ContactSearch;
 use App\Domain\Messaging\Services\InboxCounts;
 use App\Domain\Messaging\Services\InboxHealth;
 use App\Domain\Messaging\Services\InboxTools;
@@ -127,7 +128,7 @@ final class ConversationController extends Controller
                     ->whereHas('contact', fn ($c) => $c->withTrashed()->where(fn ($w) => $w
                         ->where('name', 'ilike', $like)
                         ->orWhere('profile_name', 'ilike', $like)
-                        ->orWhere('username', 'ilike', $like)
+                        ->tap(fn ($w) => ContactSearch::orIdentity($w, $term))
                         ->orWhere('email', 'ilike', $like)
                         ->orWhere('company', 'ilike', $like)
                         ->when(strlen($digits) >= 3, fn ($w) => $w->orWhere('wa_id', 'like', "%{$digits}%"))))

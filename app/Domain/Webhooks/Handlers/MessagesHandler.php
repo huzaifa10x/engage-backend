@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Domain\Webhooks\Handlers;
 
 use App\Domain\Messaging\Enums\MessageOrigin;
-use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Services\ContactIdentity;
+use App\Domain\Messaging\Services\ContactRequests;
 use App\Domain\Messaging\Services\ContactResolver;
+use App\Domain\Messaging\Services\IdentityChanges;
 use App\Domain\Messaging\Services\MessageRecorder;
 use App\Domain\Messaging\Services\StatusApplier;
 use App\Domain\Webhooks\ProcessResult;
@@ -26,6 +27,8 @@ final class MessagesHandler implements WebhookHandler
         private readonly ContactResolver $contacts,
         private readonly MessageRecorder $recorder,
         private readonly StatusApplier $statuses,
+        private readonly IdentityChanges $identityChanges,
+        private readonly ContactRequests $contactRequests,
     ) {}
 
     public function fields(): array
@@ -52,18 +55,20 @@ final class MessagesHandler implements WebhookHandler
             }
 
             $identity = ContactIdentity::fromInbound($raw, $contactBlocks);
-            $contact = $this->contacts->resolve($identity, 'inbound');
+            // A number change (type: system) applies to the contact holding the previous BSUID.
+            $contact = ($raw['type'] ?? null) === 'system'
+                ? $this->identityChanges->fromSystemMessage($number, (array) ($raw['system'] ?? []), $identity)
+                : null;
+            $contact ??= $this->contacts->resolve($identity, 'inbound', $number);
             if ($contact === null) {
                 Log::warning('Inbound message without any user identifier.', ['wamid' => $raw['id'] ?? null]);
 
                 continue;
             }
 
-            if (($raw['type'] ?? null) === 'system') {
-                $this->applyIdentityChange($contact, (array) ($raw['system'] ?? []));
-            }
-
             $this->recorder->record($number, $contact, $raw, MessageOrigin::Customer);
+            // The answer to "Ask for phone number" (origin: contact_request) saves the shared phone.
+            $this->contactRequests->received($contact, $raw, $number);
         }
 
         foreach ((array) ($v['statuses'] ?? []) as $status) {
@@ -76,33 +81,12 @@ final class MessagesHandler implements WebhookHandler
         if (! empty($v['statuses'])) {
             foreach ($contactBlocks as $block) {
                 $identity = ContactIdentity::fromContactBlock($block);
-                if ($this->contacts->find($identity) !== null) {
-                    $this->contacts->resolve($identity, 'inbound');
+                if ($this->contacts->find($identity, $number->portfolio_id) !== null) {
+                    $this->contacts->resolve($identity, 'inbound', $number);
                 }
             }
         }
 
         return ProcessResult::Processed;
-    }
-
-    /**
-     * System message `user_changed_user_id` / `user_changed_number`: new identifiers for the same person.
-     *
-     * @param  array<string, mixed>  $system
-     */
-    private function applyIdentityChange(Contact $contact, array $system): void
-    {
-        $newWaId = isset($system['wa_id']) ? (string) $system['wa_id'] : null;
-        $newBsuid = isset($system['user_id']) ? (string) $system['user_id'] : null;
-
-        $updates = array_filter([
-            'wa_id' => $newWaId !== null && ! Contact::query()->withTrashed()->where('wa_id', $newWaId)->whereKeyNot($contact->id)->exists() ? $newWaId : null,
-            'bsuid' => $newBsuid !== null && ! Contact::query()->withTrashed()->where('bsuid', $newBsuid)->whereKeyNot($contact->id)->exists() ? $newBsuid : null,
-            'parent_bsuid' => isset($system['parent_user_id']) ? (string) $system['parent_user_id'] : null,
-        ]);
-
-        if ($updates !== []) {
-            $contact->forceFill($updates)->save();
-        }
     }
 }
