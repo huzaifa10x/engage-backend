@@ -62,7 +62,21 @@ final class ConversionsCardTest extends TestCase
         return (string) $this->tenantContext()->bypass(fn () => Conversation::query()->whereHas('contact', fn ($q) => $q->where('wa_id', $waId))->value('id'));
     }
 
-    public function test_a_workspace_without_the_flag_gets_no_card(): void
+    public function test_every_workspace_gets_the_card_unless_switched_off(): void
+    {
+        // A workspace nobody switched on or off: on, like every workspace.
+        $other = $this->createTenant();
+        $this->subscribe($other, 'pro');
+        $this->actingAsMember($this->addMember($other));
+        $this->assertTrue(ConversionsAccess::allowed($other));
+        $this->getJson('/api/v1/conversions')->assertOk();
+
+        // The platform-wide switch off: only workspaces switched on one by one.
+        config(['engage.meta.conversions_for_all' => false]);
+        $this->getJson('/api/v1/conversions')->assertNotFound();
+    }
+
+    public function test_a_workspace_switched_off_gets_no_card(): void
     {
         $this->tenantContext()->run($this->tenant, fn () => ConversionsAccess::set($this->tenant, false));
         $this->getJson('/api/v1/conversions')->assertNotFound();

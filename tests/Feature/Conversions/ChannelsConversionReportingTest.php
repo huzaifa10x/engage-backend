@@ -82,6 +82,7 @@ final class ChannelsConversionReportingTest extends TestCase
 
     public function test_a_workspace_without_the_flag_sees_no_change(): void
     {
+        config(['engage.meta.conversions_for_all' => false]); // the platform-wide switch off: workspaces one by one
         $this->connectNumber($this->tenant);
         $this->getJson('/api/v1/whatsapp/accounts')->assertOk()->assertJsonPath('data.0.conversions', null);
         $this->postJson('/api/v1/whatsapp/signups', ['conversions' => true])->assertForbidden();
@@ -125,6 +126,7 @@ final class ChannelsConversionReportingTest extends TestCase
 
     public function test_refresh_rechecks_the_permission_only_for_flagged_workspaces(): void
     {
+        config(['engage.meta.conversions_for_all' => false]); // the platform-wide switch off: workspaces one by one
         $this->connectNumber($this->tenant);
         $this->fakeDebugToken(['whatsapp_business_management', 'whatsapp_business_messaging']);
         $this->fakeGraph(self::WABA, self::PHONE);

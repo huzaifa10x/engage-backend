@@ -113,6 +113,8 @@ return [
         // whatsapp_business_manage_events. Used only by "Reconnect to enable" in Channels, for
         // workspaces switched on for conversions. Empty: the button is not offered.
         'events_config_id' => env('META_ES_EVENTS_CONFIG_ID'),
+        // Conversions to Meta for every workspace. false: only workspaces switched on one by one.
+        'conversions_for_all' => (bool) env('META_CONVERSIONS_FOR_ALL', true),
         'coexistence_events_config_id' => env('META_COEXISTENCE_EVENTS_CONFIG_ID'),
         'coexistence_enabled' => (bool) env('META_COEXISTENCE_ENABLED', (string) env('META_COEXISTENCE_CONFIG_ID', '') !== ''),
         // Hours after which an import that stopped sending data is closed, so the inbox does not

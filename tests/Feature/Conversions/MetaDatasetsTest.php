@@ -64,6 +64,7 @@ final class MetaDatasetsTest extends TestCase
 
     public function test_a_workspace_without_the_flag_gets_nothing_and_meta_is_not_called(): void
     {
+        config(['engage.meta.conversions_for_all' => false]); // the platform-wide switch off: workspaces one by one
         $this->assertSame(ConversionReporting::NOT_ALLOWED, $this->enable());
         $this->assertSame([], $this->datasets());
         Http::assertNothingSent();
@@ -110,6 +111,7 @@ final class MetaDatasetsTest extends TestCase
 
     public function test_the_platform_command_switches_a_workspace_on_and_turns_reporting_on(): void
     {
+        config(['engage.meta.conversions_for_all' => false]); // the platform-wide switch off: workspaces one by one
         $this->artisan('engage:conversions', ['--enable' => '102290129340398'])->expectsOutputToContain('Not allowed')->assertSuccessful();
         $this->artisan('engage:conversions', ['--allow' => '102290129340398'])->expectsOutputToContain('Allowed: ')->assertSuccessful(); // by its WhatsApp account
         $this->artisan('engage:conversions', ['--enable' => '102290129340398'])->expectsOutputToContain('Reporting on for 102290129340398: dataset 1503923451234567.')->assertSuccessful();

@@ -17,6 +17,7 @@ final class ReviewerWorkspaceTest extends TestCase
 {
     public function test_it_creates_one_workspace_with_one_review_login_and_shows_the_checklist(): void
     {
+        config(['engage.meta.conversions_for_all' => false]); // the platform-wide switch off: workspaces one by one
         $other = $this->createTenant(['name' => 'Team Dubai']);
 
         $this->assertSame(0, Artisan::call('engage:conversions:reviewer', ['--create' => true, '--email' => 'App.Review@10xdigital.ae']));
