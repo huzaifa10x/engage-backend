@@ -34,6 +34,8 @@ final class AccountController extends Controller
     /** "Reconnect webhooks": subscribe our app to the account's webhooks again. */
     public function reconnectWebhooks(WabaAccount $account, ManageChannels $channels): WabaAccountResource
     {
+        $this->assertNotOwn($account);
+
         return WabaAccountResource::make($channels->reconnectWebhooks($account));
     }
 
@@ -41,6 +43,7 @@ final class AccountController extends Controller
     public function registerNumber(WabaAccount $account, PhoneNumber $number, ManageChannels $channels): WabaAccountResource
     {
         abort_unless($number->waba_account_id === $account->id, 404);
+        $this->assertNotOwn($account);
         $channels->register($number);
 
         return WabaAccountResource::make($account->refresh()->load('phoneNumbers'));
@@ -60,10 +63,7 @@ final class AccountController extends Controller
     public function destroy(Request $request, WabaAccount $account, ManageChannels $channels): Response
     {
         $data = $request->validate(['reason' => ['nullable', 'string', 'max:500'], 'confirm' => ['nullable', 'string', 'max:20']]);
-        // Numbers 10X Digital connected from its own portfolio are disconnected in the Super Admin.
-        if ($account->isOwn()) {
-            throw ValidationException::withMessages(['confirm' => 'This number is managed by 10X Digital. Ask support to disconnect it.']);
-        }
+        $this->assertNotOwn($account, 'confirm');
         // Audit APP-013: never one click. The person types the last 4 digits of one of the account's
         // numbers (or "disconnect" when it has none) before the numbers stop reaching engageX.
         $answers = $account->phoneNumbers()->pluck('display_phone_number')
@@ -77,5 +77,16 @@ final class AccountController extends Controller
         $channels->disconnect($account, $data['reason'] ?? 'Disconnected by workspace');
 
         return response()->noContent();
+    }
+
+    /**
+     * Numbers 10X Digital connects from its own portfolio (Super Admin › Settings › Numbers) are
+     * registered, subscribed and disconnected by staff only, never from a workspace.
+     */
+    private function assertNotOwn(WabaAccount $account, string $field = 'account'): void
+    {
+        if ($account->isOwn()) {
+            throw ValidationException::withMessages([$field => 'This number is managed by 10X Digital. Ask support to change it.']);
+        }
     }
 }

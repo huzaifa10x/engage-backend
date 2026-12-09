@@ -7,6 +7,15 @@ export type Admin = {
     abilities: string[];
 };
 
+export type AdminAlert = {
+    id: string;
+    title: string;
+    body: string;
+    path: string | null;
+    read: boolean;
+    created_at: string;
+};
+
 export type SharedProps = {
     auth: { admin: Admin | null };
     flash: {
@@ -18,6 +27,8 @@ export type SharedProps = {
     newInquiries?: number;
     /** Own numbers and portfolio tokens the daily check found a problem with (sidebar badge). */
     ownNumberAlerts?: number;
+    /** In-app alerts (the bell): latest ten and the unread count. */
+    alerts?: { unread: number; items: AdminAlert[] };
     env: string;
     errors: Record<string, string>;
 };

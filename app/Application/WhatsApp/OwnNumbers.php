@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Application\WhatsApp;
 
 use App\Domain\Audit\AuditLogger;
+use App\Domain\Audit\Models\AuditLog;
 use App\Domain\Identity\Models\PlatformAdmin;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
@@ -73,7 +74,7 @@ final class OwnNumbers
                 'last_checked_at' => now(),
                 'created_by' => $admin->getKey(),
             ]);
-            $this->audit->record('own_number.token_added', $row, meta: ['label' => $label, 'token' => $row->masked, 'whatsapp_accounts' => $info['waba_ids']]);
+            $this->audit->record('own_number.token_added', $row, meta: ['label' => $label, 'token' => $row->masked, 'whatsapp_accounts' => $info['waba_ids'], 'admin' => $admin->name, 'at' => now()->toIso8601String()]);
 
             return $row;
         });
@@ -111,7 +112,7 @@ final class OwnNumbers
                 'masked' => PlatformMetaToken::mask($token), 'meta_app_id' => $info['app_id'], 'system_user_id' => $info['user_id'],
                 'scopes' => $info['scopes'], 'waba_ids' => $info['waba_ids'], 'status' => 'ok', 'last_error' => null, 'last_checked_at' => now(),
             ])->save();
-            $this->audit->record('own_number.token_replaced', $row, before: ['token' => $old], after: ['token' => $row->masked], meta: ['label' => $row->label, 'by' => $admin->name]);
+            $this->audit->record('own_number.token_replaced', $row, before: ['token' => $old], after: ['token' => $row->masked], meta: ['label' => $row->label, 'admin' => $admin->name, 'at' => now()->toIso8601String()]);
 
             return $row;
         });
@@ -169,22 +170,20 @@ final class OwnNumbers
     // ── 2. Pick the number ────────────────────────────────────────────────────────────────
 
     /**
-     * The numbers the token can reach, per WhatsApp account, with whether each is already in a
-     * workspace. One WhatsApp account belongs to one workspace, so its numbers all go there.
+     * The numbers the token can reach, per WhatsApp account, with the workspace each is already in
+     * (greyed out). Each number is assigned to its own workspace (step 5).
      *
-     * @return list<array{waba_id: string, name: ?string, workspace: ?array{id: string, name: string}, blocked: ?string, numbers: list<array<string, mixed>>, error: ?string}>
+     * @return list<array{waba_id: string, name: ?string, blocked: ?string, numbers: list<array<string, mixed>>, error: ?string}>
      */
     public function available(PlatformMetaToken $row): array
     {
         $token = $this->credentials->ownToken($row);
         $accounts = [];
         foreach ((array) $row->waba_ids as $wabaId) {
-            $existing = $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $wabaId)->first());
-            $workspace = $existing !== null && $existing->status === WabaStatus::Connected ? $this->workspace($existing->tenant_id) : null;
+            $popup = $this->popupAccount((string) $wabaId);
             $account = [
-                'waba_id' => (string) $wabaId, 'name' => null, 'workspace' => $workspace, 'error' => null,
-                'blocked' => $existing !== null && $existing->status === WabaStatus::Connected && ! $existing->isOwn()
-                    ? 'Connected by '.($workspace['name'] ?? 'a workspace').' through the signup popup.' : null,
+                'waba_id' => (string) $wabaId, 'name' => null, 'error' => null,
+                'blocked' => $popup !== null ? 'Connected by '.($this->workspace($popup->tenant_id)['name'] ?? 'a workspace').' through the signup popup.' : null,
                 'numbers' => [],
             ];
             try {
@@ -229,16 +228,11 @@ final class OwnNumbers
         if ($known !== null && $known->tenant_id !== $tenant->id) {
             throw new OwnNumberError('This number was connected to '.($this->workspace($known->tenant_id)['name'] ?? 'another workspace').' before, and its chats are there. Connect it to that workspace again.');
         }
-        $waba = $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $wabaId)->first());
-        if ($waba !== null && $waba->tenant_id !== $tenant->id) {
-            $other = $this->workspace($waba->tenant_id)['name'] ?? 'another workspace';
-            throw new OwnNumberError($waba->status === WabaStatus::Connected
-                ? "Numbers in this WhatsApp account go to {$other}. Connect this one to {$other} too, or disconnect the others first."
-                : "This WhatsApp account was connected to {$other} before, and its chats are there. Connect it to {$other} again.");
-        }
-        if ($waba !== null && $waba->status === WabaStatus::Connected && ! $waba->isOwn()) {
+        if ($this->popupAccount($wabaId) !== null) {
             throw new OwnNumberError('This WhatsApp account is connected through the signup popup. Disconnect it in Channels first.');
         }
+        // This workspace's row for the account (each workspace with one of its numbers has its own).
+        $waba = $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $wabaId)->where('tenant_id', $tenant->id)->first());
         $this->assertNotLocked($known);
 
         $token = $this->credentials->ownToken($row);
@@ -277,7 +271,7 @@ final class OwnNumbers
         }
         $this->subscribe($number, $token);
 
-        $this->record('own_number.connected', $number, [
+        $this->record($known !== null ? 'own_number.reconnected' : 'own_number.connected', $number, [
             'workspace' => $tenant->name, 'whatsapp_account' => $wabaId, 'registered' => $alreadyRegistered ? 'already registered' : 'registered now',
         ]);
 
@@ -362,8 +356,9 @@ final class OwnNumbers
         $this->context->run($this->tenantOf($number), function () use ($number) {
             $number->forceFill(['test_delivered_at' => now(), 'last_webhook_at' => now()]
                 + ($number->status === PhoneNumberStatus::Pending ? ['status' => PhoneNumberStatus::Connected] : []))->save();
-            $this->audit->record('own_number.verified', $number, meta: ['number' => $number->display_phone_number]);
         });
+        $sender = $this->context->bypass(fn () => AuditLog::query()->where('action', 'own_number.test_sent')->where('entity_id', $number->id)->latest('created_at')->first());
+        $this->record('own_number.verified', $number, ['admin' => ((array) $sender?->getAttribute('meta'))['admin'] ?? 'System', 'by' => 'Meta delivered status']);
 
         return true;
     }
@@ -393,16 +388,21 @@ final class OwnNumbers
 
         $this->context->run($tenant, fn () => $number->forceFill(['status' => PhoneNumberStatus::Disconnected, 'disconnect_reason' => 'manual', 'disconnected_at' => now()])->save());
 
-        $others = $this->context->bypass(fn () => PhoneNumber::query()->where('waba_account_id', $waba->id)->where('status', '!=', PhoneNumberStatus::Disconnected)->exists());
+        $rows = $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $waba->waba_id)->where('connection_type', 'own')->pluck('id')->all());
+        $live = fn (array $ids) => $this->context->bypass(fn () => PhoneNumber::query()->whereIn('waba_account_id', $ids)->where('status', '!=', PhoneNumberStatus::Disconnected)->exists());
+        $others = $live($rows);
         if (! $others) {
             try {
                 $this->graph->unsubscribeApp($waba->waba_id, $this->credentials->tokenFor($waba));
             } catch (Throwable $e) {
                 Log::warning('Unsubscribe while disconnecting an own number failed; continuing.', ['waba_id' => $waba->waba_id, 'error' => $e->getMessage()]);
             }
-            $this->context->run($tenant, fn () => $waba->forceFill(['status' => WabaStatus::Disconnected, 'disconnected_at' => now(), 'disconnect_reason' => 'manual', 'is_subscribed_to_webhooks' => false])->save());
+            $this->context->bypass(fn () => WabaAccount::query()->whereIn('id', $rows)->update(['is_subscribed_to_webhooks' => false]));
         }
-        $this->record('own_number.disconnected', $number, ['webhooks' => $others ? 'kept (other numbers in the account)' : 'unsubscribed']);
+        if (! $live([$waba->id])) {
+            $this->context->run($tenant, fn () => $waba->forceFill(['status' => WabaStatus::Disconnected, 'disconnected_at' => now(), 'disconnect_reason' => 'manual', 'is_subscribed_to_webhooks' => $others])->save());
+        }
+        $this->record('own_number.disconnected', $number, ['webhooks' => $others ? 'kept (other numbers in the account are connected)' : 'unsubscribed']);
     }
 
     // ── The health card ───────────────────────────────────────────────────────────────────
@@ -492,7 +492,8 @@ final class OwnNumbers
         } catch (MetaApiException $e) {
             throw OwnNumberError::fromMeta($e);
         }
-        $this->context->run($this->tenantOf($number), fn () => $waba->forceFill(['is_subscribed_to_webhooks' => $listed, 'subscription_checked_at' => now()])->save());
+        $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $waba->waba_id)->where('connection_type', 'own')
+            ->update(['is_subscribed_to_webhooks' => $listed, 'subscription_checked_at' => now()]));
         if (! $listed) {
             throw new OwnNumberError('Meta accepted the subscription but engageX is not in the account\'s subscribed apps yet. Try "Subscribe again" in a minute.');
         }
@@ -544,10 +545,28 @@ final class OwnNumbers
         return $tenant !== null ? ['id' => (string) $tenant->id, 'name' => (string) $tenant->name] : null;
     }
 
-    /** @param array<string, mixed> $meta */
+    /**
+     * Every own-number action: the admin's name, the time and the number, as the brief asks (the
+     * entry's actor and created_at say the same; these copies stay readable in exports).
+     *
+     * @param  array<string, mixed>  $meta
+     */
     private function record(string $action, PhoneNumber $number, array $meta = []): void
     {
-        $this->audit->record($action, $number, meta: ['number' => $number->display_phone_number, 'phone_number_id' => $number->phone_number_id] + $meta, tenantId: $number->tenant_id);
+        $admin = auth('admin')->user();
+        $this->audit->record($action, $number, meta: $meta + [
+            'admin' => $admin instanceof PlatformAdmin ? $admin->name : 'System',
+            'at' => now()->toIso8601String(),
+            'number' => $number->display_phone_number,
+            'phone_number_id' => $number->phone_number_id,
+        ], tenantId: $number->tenant_id);
+    }
+
+    /** A popup (signup) row that holds the account: own numbers can't be connected from it. */
+    private function popupAccount(string $wabaId): ?WabaAccount
+    {
+        return $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $wabaId)->where('connection_type', 'signup')
+            ->where('status', WabaStatus::Connected)->first());
     }
 
     private function humanize(string $value): string

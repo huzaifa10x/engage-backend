@@ -7,7 +7,9 @@ namespace App\Http\Middleware\Admin;
 use App\Application\WhatsApp\OwnNumberHealthCheck;
 use App\Domain\Billing\Models\SalesLead;
 use App\Domain\Identity\Enums\AdminAbility;
+use App\Domain\Identity\Models\AdminAlert;
 use App\Domain\Identity\Models\PlatformAdmin;
+use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -49,6 +51,20 @@ final class HandleInertiaRequests extends Middleware
                 return $admin instanceof PlatformAdmin && in_array(AdminAbility::NumbersConnect->value, $admin->abilityValues(), true)
                     ? app(OwnNumberHealthCheck::class)->attentionCount()
                     : 0;
+            },
+            // In-app alerts (the bell): the admin's latest ten, and how many are unread.
+            'alerts' => function () use ($request) {
+                $admin = $request->user('admin');
+                if (! $admin instanceof PlatformAdmin) {
+                    return ['unread' => 0, 'items' => []];
+                }
+
+                return app(TenantContext::class)->bypass(fn () => [
+                    'unread' => AdminAlert::query()->where('platform_admin_id', $admin->id)->whereNull('read_at')->count(),
+                    'items' => AdminAlert::query()->where('platform_admin_id', $admin->id)->latest('created_at')->limit(10)->get()
+                        ->map(fn (AdminAlert $a) => ['id' => $a->id, 'title' => $a->title, 'body' => $a->body, 'path' => $a->path,
+                            'read' => $a->read_at !== null, 'created_at' => $a->created_at->toIso8601String()])->all(),
+                ]);
             },
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

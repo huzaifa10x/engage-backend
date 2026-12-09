@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Admin\AlertController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\Auth\LoginController;
 use App\Http\Controllers\Admin\Auth\TwoFactorController;
@@ -58,6 +59,7 @@ Route::middleware(['auth:admin', 'admin.context', TrackAdminSession::class])->gr
     });
 
     Route::post('logout', [LoginController::class, 'destroy'])->name('logout');
+    Route::post('alerts/read', [AlertController::class, 'read'])->name('alerts.read');
     Route::get('two-factor/recovery-codes', [TwoFactorController::class, 'recoveryCodes'])->name('two-factor.recovery-codes');
 
     Route::get('/', OverviewController::class)->middleware('admin.can:companies.view')->name('overview');
@@ -82,8 +84,10 @@ Route::middleware(['auth:admin', 'admin.context', TrackAdminSession::class])->gr
     Route::get('numbers', [NumberController::class, 'index'])->middleware('admin.can:companies.view')->name('numbers.index');
     Route::post('numbers/{number}/refresh', [NumberController::class, 'refresh'])->middleware(['admin.can:companies.manage', 'throttle:20,1'])->name('numbers.refresh');
 
-    // Connect own number: numbers in the engageX app's own portfolio, connected with a system-user token.
-    Route::middleware('admin.can:numbers.connect')->prefix('own-numbers')->name('own-numbers.')->group(function () {
+    // Settings › Numbers (Connect own number): numbers in the engageX app's own portfolio, connected
+    // with a system-user token. Only the staff accounts in engage.own_numbers.staff; everyone else gets 403.
+    Route::redirect('own-numbers', '/admin/settings/numbers')->middleware('admin.can:numbers.connect');
+    Route::middleware('admin.can:numbers.connect')->prefix('settings/numbers')->name('own-numbers.')->group(function () {
         Route::get('/', [OwnNumberController::class, 'index'])->name('index');
         Route::post('tokens', [OwnNumberController::class, 'storeToken'])->middleware('throttle:10,1')->name('tokens.store');
         Route::put('tokens/{token}', [OwnNumberController::class, 'replaceToken'])->middleware('throttle:10,1')->name('tokens.replace');

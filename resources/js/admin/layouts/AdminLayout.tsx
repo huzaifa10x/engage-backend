@@ -40,11 +40,17 @@ const NAV: NavSection[] = [
                 ability: "companies.view",
                 match: "/admin/numbers",
             },
+        ],
+    },
+    {
+        // Staff-only (engage.own_numbers.staff): hidden from everyone else.
+        title: "Settings",
+        items: [
             {
-                label: "Own numbers",
-                href: "/admin/own-numbers",
+                label: "Numbers",
+                href: "/admin/settings/numbers",
                 ability: "numbers.connect",
-                match: "/admin/own-numbers",
+                match: "/admin/settings/numbers",
             },
         ],
     },
@@ -128,7 +134,7 @@ export default function AdminLayout({
     title: string;
     children: ReactNode;
 }) {
-    const { auth, flash, env, newInquiries, ownNumberAlerts } =
+    const { auth, flash, env, newInquiries, ownNumberAlerts, alerts } =
         usePage<SharedProps>().props;
     const url = usePage().url.split("?")[0] ?? "";
     const [toast, setToast] = useState<{
@@ -219,7 +225,7 @@ export default function AdminLayout({
                                                                 </span>
                                                             )}
                                                         {item.href ===
-                                                            "/admin/own-numbers" &&
+                                                            "/admin/settings/numbers" &&
                                                             (ownNumberAlerts ??
                                                                 0) > 0 && (
                                                                 <span
@@ -257,6 +263,7 @@ export default function AdminLayout({
                         </span>
                     )}
                     <div className="ml-auto flex items-center gap-3">
+                        <AlertBell alerts={alerts} />
                         <div className="text-right leading-tight">
                             <div className="text-[13.5px] font-semibold">
                                 {auth.admin?.name}
@@ -288,6 +295,101 @@ export default function AdminLayout({
                     }`}
                 >
                     {toast.text}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** In-app alerts (the daily own-number check and the like); opening the list marks them read. */
+function AlertBell({ alerts }: { alerts: SharedProps["alerts"] }) {
+    const [open, setOpen] = useState(false);
+    const unread = alerts?.unread ?? 0;
+    const items = alerts?.items ?? [];
+
+    const toggle = () => {
+        setOpen((v) => !v);
+        if (!open && unread > 0) {
+            router.post(
+                "/admin/alerts/read",
+                {},
+                { preserveScroll: true, preserveState: true, only: ["alerts"] },
+            );
+        }
+    };
+
+    return (
+        <div className="relative">
+            <button
+                onClick={toggle}
+                aria-label={unread > 0 ? `Alerts, ${unread} unread` : "Alerts"}
+                aria-expanded={open}
+                className="relative rounded-lg p-2 text-muted hover:bg-line-2 hover:text-ink"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    className="h-5 w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    aria-hidden="true"
+                >
+                    <path
+                        d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M10.3 21a1.94 1.94 0 0 0 3.4 0"
+                        strokeLinecap="round"
+                    />
+                </svg>
+                {unread > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[18px] rounded-full bg-bad px-1 text-center text-[11px] leading-[18px] font-bold text-white">
+                        {unread}
+                    </span>
+                )}
+            </button>
+            {open && (
+                <div className="absolute right-0 z-30 mt-2 w-[min(360px,calc(100vw-32px))] rounded-card border border-line bg-white shadow-lg">
+                    <div className="border-b border-line-2 px-4 py-2.5 text-[13px] font-semibold">
+                        Alerts
+                    </div>
+                    {items.length === 0 ? (
+                        <p className="px-4 py-6 text-center text-[13px] text-muted">
+                            No alerts.
+                        </p>
+                    ) : (
+                        <ul className="max-h-[60vh] divide-y divide-line-2 overflow-y-auto">
+                            {items.map((a) => (
+                                <li
+                                    key={a.id}
+                                    className={`px-4 py-3 text-[13px] ${a.read ? "" : "bg-bad-bg/40"}`}
+                                >
+                                    <div className="flex items-baseline justify-between gap-2">
+                                        <b>{a.title}</b>
+                                        <span className="shrink-0 text-[12px] text-muted">
+                                            {new Date(
+                                                a.created_at,
+                                            ).toLocaleString()}
+                                        </span>
+                                    </div>
+                                    <p className="mt-1 whitespace-pre-line text-ink-2">
+                                        {a.body}
+                                    </p>
+                                    {a.path && (
+                                        <Link
+                                            href={a.path}
+                                            className="mt-1 inline-block font-semibold text-brand hover:underline"
+                                            onClick={() => setOpen(false)}
+                                        >
+                                            Open
+                                        </Link>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                 </div>
             )}
         </div>

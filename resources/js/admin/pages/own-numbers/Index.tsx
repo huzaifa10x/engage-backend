@@ -40,7 +40,6 @@ type AvailableNumber = {
 type Account = {
     waba_id: string;
     name: string | null;
-    workspace: Workspace | null;
     blocked: string | null;
     error: string | null;
     numbers: AvailableNumber[];
@@ -136,15 +135,15 @@ export default function OwnNumbersIndex({
     };
 
     return (
-        <AdminLayout title="Own numbers">
+        <AdminLayout title="Settings › Numbers">
             <PageHeader
-                title="Own numbers"
-                description="Connect numbers that live in the engageX app's own business portfolio. Meta's signup popup refuses them (error 3441128), so they are connected with a permanent system-user token instead. For 10X Digital staff only: customers always use the popup."
+                title="Settings › Numbers"
+                description="Connect own number: numbers in the engageX app's own business portfolio, which Meta's signup popup refuses (error 3441128), connected with a permanent system-user token. Staff account only; workspaces never see this page and customers keep using the popup."
                 actions={
                     <Button
                         onClick={() =>
                             router.post(
-                                "/admin/own-numbers/check",
+                                "/admin/settings/numbers/check",
                                 {},
                                 { preserveScroll: true },
                             )
@@ -280,12 +279,6 @@ export default function OwnNumbersIndex({
                                             <span className="font-mono text-[12px] text-muted">
                                                 {a.waba_id}
                                             </span>
-                                            {a.workspace && !a.blocked && (
-                                                <span className="text-[12.5px] text-muted">
-                                                    · its numbers go to{" "}
-                                                    {a.workspace.name}
-                                                </span>
-                                            )}
                                         </div>
                                         {a.error && (
                                             <p className="text-[13px] text-bad">
@@ -433,7 +426,7 @@ function NumberCard({ n, links }: { n: OwnNumber; links: Props["links"] }) {
     const live = n.status !== "disconnected";
     const locked = n.register_locked_until !== null;
     const post = (path: string, data: Record<string, string> = {}) =>
-        router.post(`/admin/own-numbers/${n.id}/${path}`, data, {
+        router.post(`/admin/settings/numbers/${n.id}/${path}`, data, {
             preserveScroll: true,
         });
 
@@ -549,7 +542,7 @@ function NumberCard({ n, links }: { n: OwnNumber; links: Props["links"] }) {
                                                 }
                                                 onChange={(e) =>
                                                     router.put(
-                                                        `/admin/own-numbers/${n.id}/billing`,
+                                                        `/admin/settings/numbers/${n.id}/billing`,
                                                         {
                                                             confirmed:
                                                                 e.target
@@ -659,7 +652,7 @@ function AddTokenModal({
     const [token, setToken] = useState("");
     const submit = () =>
         router.post(
-            "/admin/own-numbers/tokens",
+            "/admin/settings/numbers/tokens",
             { label, token },
             {
                 preserveScroll: true,
@@ -723,7 +716,7 @@ function ReplaceTokenModal({
     const submit = () =>
         token &&
         router.put(
-            `/admin/own-numbers/tokens/${token.id}`,
+            `/admin/settings/numbers/tokens/${token.id}`,
             { token: value },
             {
                 preserveScroll: true,
@@ -781,22 +774,22 @@ function ConnectModal({
 }) {
     const [tenant, setTenant] = useState("");
     const [pin, setPin] = useState("");
-    const fixed = target?.account.workspace ?? null;
     const submit = () =>
         target &&
         router.post(
-            "/admin/own-numbers/connect",
+            "/admin/settings/numbers/connect",
             {
                 token_id: target.token,
                 waba_id: target.account.waba_id,
                 phone_number_id: target.number.id,
-                tenant_id: fixed?.id ?? tenant,
+                tenant_id: tenant,
                 pin,
             },
             {
                 preserveScroll: true,
                 onSuccess: () => {
                     setPin("");
+                    setTenant("");
                     onClose();
                 },
             },
@@ -813,38 +806,15 @@ function ConnectModal({
                     <Button
                         variant="primary"
                         onClick={submit}
-                        disabled={
-                            !/^\d{6}$/.test(pin) || !(fixed?.id ?? tenant)
-                        }
+                        disabled={!/^\d{6}$/.test(pin) || !tenant}
                     >
-                        Register and subscribe
+                        Register, subscribe and assign
                     </Button>
                 </>
             }
         >
             <Field
-                label="Workspace"
-                hint={
-                    fixed
-                        ? `Numbers in this WhatsApp account go to ${fixed.name}.`
-                        : "From then on the number works like any other there: inbox, campaigns, segments and business hours."
-                }
-            >
-                <Select
-                    value={fixed?.id ?? tenant}
-                    disabled={fixed !== null}
-                    onChange={(e) => setTenant(e.target.value)}
-                >
-                    <option value="">Choose a workspace…</option>
-                    {workspaces.map((w) => (
-                        <option key={w.id} value={w.id}>
-                            {w.name}
-                        </option>
-                    ))}
-                </Select>
-            </Field>
-            <Field
-                label="Two-step verification PIN"
+                label="Step 3 · Two-step verification PIN"
                 hint={
                     target?.number.platform_type === "CLOUD_API"
                         ? "Already registered: enter its current PIN. It is recorded, not registered again."
@@ -859,6 +829,27 @@ function ConnectModal({
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
                     className="w-32 font-mono tracking-[0.3em]"
                 />
+            </Field>
+            <p className="text-[12.5px] text-muted">
+                Step 4 runs next: engageX subscribes to the account's webhooks
+                and checks it is listed. Then send the test message from the
+                number's card.
+            </p>
+            <Field
+                label="Step 5 · Assign to a workspace"
+                hint="Only this number goes there; other numbers in the same WhatsApp account can go to other workspaces. It is chosen now so the test message's delivery report has a workspace to land in. The number stays Pending there until Meta reports the test delivered, then works like any other: inbox, campaigns, Send from and business hours."
+            >
+                <Select
+                    value={tenant}
+                    onChange={(e) => setTenant(e.target.value)}
+                >
+                    <option value="">Choose a workspace…</option>
+                    {workspaces.map((w) => (
+                        <option key={w.id} value={w.id}>
+                            {w.name}
+                        </option>
+                    ))}
+                </Select>
             </Field>
         </Modal>
     );
@@ -923,7 +914,7 @@ function DisconnectModal({
     const digits = (s: string | null) => (s ?? "").replace(/\D/g, "");
     const submit = () =>
         router.post(
-            `/admin/own-numbers/${number.id}/disconnect`,
+            `/admin/settings/numbers/${number.id}/disconnect`,
             { confirm: typed },
             {
                 preserveScroll: true,

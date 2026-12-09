@@ -58,6 +58,16 @@ final class WebhookProcessor
         $occurredAt = isset($payload['entry_time']) && is_numeric($payload['entry_time'])
             ? Carbon::createFromTimestamp((int) $payload['entry_time']) : Carbon::parse($row->received_at);
 
+        // Own numbers (Settings › Numbers): one WhatsApp account in engageX's portfolio can have
+        // numbers in several workspaces, so its events are routed by phone_number_id; events for
+        // numbers engageX does not know are dropped. Account-level events go to every workspace.
+        $own = $this->ownAccounts($row->waba_id);
+        if ($own !== []) {
+            $this->processOwn($row, $value, $occurredAt, $own);
+
+            return;
+        }
+
         [$waba, $tenant] = $this->resolve($row->waba_id);
 
         // An account no workspace has connected (or one disconnected and since reused elsewhere):
@@ -73,22 +83,6 @@ final class WebhookProcessor
             }
 
             return;
-        }
-
-        // Own numbers (one portfolio token can reach numbers no workspace uses): events are routed
-        // by phone_number_id, and those for numbers engageX does not know are dropped.
-        if ($waba !== null && $waba->isOwn() && $row->phone_number_id !== null) {
-            $number = $this->context->bypass(fn () => PhoneNumber::query()->where('waba_account_id', $waba->id)
-                ->where('phone_number_id', $row->phone_number_id)->where('status', '!=', 'disconnected')->first());
-            if ($number === null) {
-                $this->mark($row, ProcessResult::Ignored->value, 'unknown_number', null);
-
-                return;
-            }
-            // The health card's "last event under 24h old" (written at most once a minute).
-            if (Cache::add('own-number:last-event:'.$number->id, 1, now()->addMinute())) {
-                $this->context->bypass(fn () => PhoneNumber::query()->whereKey($number->id)->update(['last_webhook_at' => now()]));
-            }
         }
 
         try {
@@ -125,6 +119,64 @@ final class WebhookProcessor
         );
     }
 
+    /**
+     * The connected own (portfolio-token) rows for the account, one per workspace. Empty when a
+     * popup row holds it or no workspace has one of its numbers.
+     *
+     * @return list<WabaAccount>
+     */
+    private function ownAccounts(?string $wabaId): array
+    {
+        if ($wabaId === null) {
+            return [];
+        }
+
+        return $this->context->bypass(fn () => WabaAccount::query()->where('waba_id', $wabaId)->where('connection_type', 'own')
+            ->where('status', 'connected')->orderBy('created_at')->get()->all());
+    }
+
+    /**
+     * @param  array<string, mixed>  $value
+     * @param  list<WabaAccount>  $own
+     */
+    private function processOwn(object $row, array $value, Carbon $occurredAt, array $own): void
+    {
+        $targets = $own;
+        if ($row->phone_number_id !== null) {
+            $ids = array_map(fn (WabaAccount $w) => $w->id, $own);
+            $number = $this->context->bypass(fn () => PhoneNumber::query()->whereIn('waba_account_id', $ids)
+                ->where('phone_number_id', $row->phone_number_id)->where('status', '!=', 'disconnected')->first());
+            if ($number === null) {
+                $this->mark($row, ProcessResult::Ignored->value, 'unknown_number', null);
+
+                return;
+            }
+            // The health card's "last event under 24h old" (written at most once a minute).
+            if (Cache::add('own-number:last-event:'.$number->id, 1, now()->addMinute())) {
+                $this->context->bypass(fn () => PhoneNumber::query()->whereKey($number->id)->update(['last_webhook_at' => now()]));
+            }
+            $targets = array_values(array_filter($own, fn (WabaAccount $w) => $w->id === $number->waba_account_id));
+        }
+
+        $result = ProcessResult::Ignored;
+        $tenantId = null;
+        try {
+            foreach ($targets as $waba) {
+                $tenant = $this->context->bypass(fn () => Tenant::query()->find($waba->tenant_id));
+                if ($tenant === null) {
+                    continue;
+                }
+                $result = $this->dispatch($row, $value, $occurredAt, $waba, $tenant);
+                $tenantId ??= $tenant->id;
+            }
+            $this->mark($row, $result->value, null, $tenantId);
+        } catch (Throwable $e) {
+            $this->mark($row, 'failed', mb_substr($e::class.': '.$e->getMessage(), 0, 2000), $tenantId);
+
+            throw $e;
+        }
+    }
+
     /** @return array{0: ?WabaAccount, 1: ?Tenant} */
     private function resolve(?string $wabaId): array
     {
@@ -133,7 +185,7 @@ final class WebhookProcessor
         }
 
         return $this->context->bypass(function () use ($wabaId) {
-            $waba = WabaAccount::query()->where('waba_id', $wabaId)->first();
+            $waba = WabaAccount::query()->where('waba_id', $wabaId)->orderByRaw("CASE status WHEN 'connected' THEN 0 ELSE 1 END")->first();
 
             return [$waba, $waba ? Tenant::query()->find($waba->tenant_id) : null];
         });

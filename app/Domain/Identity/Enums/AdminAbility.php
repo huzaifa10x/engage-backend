@@ -20,5 +20,11 @@ enum AdminAbility: string
     case InquiriesManage = 'inquiries.manage';     // status, internal notes
     case TeamManage = 'team.manage';               // platform admins
     case AccountsDelete = 'accounts.delete';       // permanently delete companies and users (Super Admin only)
-    case NumbersConnect = 'numbers.connect';       // Connect own number: portfolio tokens, register, disconnect (Super Admin, Operations)
+    case NumbersConnect = 'numbers.connect';       // Settings › Numbers (Connect own number): only the staff accounts in engage.own_numbers.staff
+
+    /** Granted per account by server config, never by a role. */
+    public function staffOnly(): bool
+    {
+        return $this === self::NumbersConnect;
+    }
 }

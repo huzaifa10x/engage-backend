@@ -63,7 +63,7 @@ class PlatformAdmin extends Authenticatable
     public function can($abilities, $arguments = []): bool
     {
         if ($abilities instanceof AdminAbility) {
-            return $this->isActive() && $this->role->can($abilities);
+            return $this->isActive() && ($abilities->staffOnly() ? $this->isNumbersStaff() : $this->role->can($abilities));
         }
 
         return parent::can($abilities, $arguments);
@@ -102,6 +102,14 @@ class PlatformAdmin extends Authenticatable
     /** @return list<string> */
     public function abilityValues(): array
     {
-        return array_map(fn (AdminAbility $a) => $a->value, $this->role->abilities());
+        $abilities = array_map(fn (AdminAbility $a) => $a->value, $this->role->abilities());
+
+        return $this->isActive() && $this->isNumbersStaff() ? [...$abilities, AdminAbility::NumbersConnect->value] : $abilities;
+    }
+
+    /** The staff account(s) configured on the server for Settings › Numbers (engage.own_numbers.staff). */
+    public function isNumbersStaff(): bool
+    {
+        return in_array(mb_strtolower((string) $this->getAttribute('email')), (array) config('engage.own_numbers.staff', []), true);
     }
 }

@@ -43,6 +43,18 @@ return [
     ],
 
     /*
+    | Settings › Numbers (Connect own number) in the Super Admin: a staff-only flow for numbers in
+    | engageX's own business portfolio. No role gets it: only the platform admins whose emails are
+    | listed here (comma-separated), so it never reaches other staff or any workspace.
+    */
+    'own_numbers' => [
+        'staff' => array_values(array_filter(array_map(
+            fn (string $e) => mb_strtolower(trim($e)),
+            explode(',', (string) env('OWN_NUMBERS_STAFF', '')),
+        ))),
+    ],
+
+    /*
     | Sign-in security for workspace users: after the password, a one-time code is emailed.
     | A browser that has entered a code is trusted for `window_hours`; after that the next
     | sign-in asks for a code again and any session still open is signed out. A browser where the

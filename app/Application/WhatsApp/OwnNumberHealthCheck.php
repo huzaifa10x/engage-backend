@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Application\WhatsApp;
 
 use App\Domain\Identity\Enums\AdminAbility;
+use App\Domain\Identity\Models\AdminAlert;
 use App\Domain\Identity\Models\PlatformAdmin;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
@@ -23,8 +24,8 @@ use Illuminate\Support\Facades\Notification;
  *   • debug_token on each portfolio token (still valid, both WhatsApp permissions);
  *   • GET subscribed_apps on each own WhatsApp account (engageX still subscribed);
  *   • GET each own number (name, name status, quality, verification, blue tick), cached for the card.
- * Platform admins who connect numbers are alerted by email, and in the Super Admin, when a check
- * fails or a number's quality is Medium or Low.
+ * The staff accounts that connect numbers are alerted by email and in-app (the Super Admin bell)
+ * when a check fails or a number's quality is Medium or Low (yellow or red).
  */
 final class OwnNumberHealthCheck
 {
@@ -148,20 +149,28 @@ final class OwnNumberHealthCheck
         return $error;
     }
 
-    /** @param list<string> $problems */
+    /**
+     * Email and an in-app alert (the Super Admin bell) for each staff account that connects numbers.
+     *
+     * @param  list<string>  $problems
+     */
     private function alert(array $problems): void
     {
-        $to = $this->context->bypass(fn () => PlatformAdmin::query()->get())
-            ->filter(fn (PlatformAdmin $a) => $a->isActive() && $a->can(AdminAbility::NumbersConnect))
-            ->pluck('email')->filter()->unique()->values()->all();
-        if ($to === []) {
+        $staff = $this->context->bypass(fn () => PlatformAdmin::query()->get())
+            ->filter(fn (PlatformAdmin $a) => $a->can(AdminAbility::NumbersConnect))->values();
+        if ($staff->isEmpty()) {
             return;
         }
-        Notification::route('mail', $to)->notify(new InternalAlertNotification(
-            'Own numbers need attention',
-            implode("\n", $problems),
-            ['problems' => count($problems)],
-            '/admin/own-numbers',
-        ));
+        $title = 'Own numbers need attention';
+        $body = implode("\n", $problems);
+
+        $this->context->bypass(fn () => $staff->each(fn (PlatformAdmin $a) => AdminAlert::query()->create([
+            'platform_admin_id' => $a->id, 'kind' => 'own_numbers.health', 'title' => $title, 'body' => $body, 'path' => '/admin/settings/numbers',
+        ])));
+
+        $to = $staff->pluck('email')->filter()->unique()->values()->all();
+        if ($to !== []) {
+            Notification::route('mail', $to)->notify(new InternalAlertNotification($title, $body, ['problems' => count($problems)], '/admin/settings/numbers'));
+        }
     }
 }

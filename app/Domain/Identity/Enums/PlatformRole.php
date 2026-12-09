@@ -26,8 +26,9 @@ enum PlatformRole: string
     public function abilities(): array
     {
         return match ($this) {
-            self::SuperAdmin => AdminAbility::cases(),
-            self::Operations => collect(AdminAbility::cases())->reject(fn (AdminAbility $a) => in_array($a, [AdminAbility::TeamManage, AdminAbility::AccountsDelete], true))->values()->all(),
+            // numbers.connect is never part of a role: see AdminAbility::staffOnly().
+            self::SuperAdmin => collect(AdminAbility::cases())->reject(fn (AdminAbility $a) => $a->staffOnly())->values()->all(),
+            self::Operations => collect(AdminAbility::cases())->reject(fn (AdminAbility $a) => $a->staffOnly() || in_array($a, [AdminAbility::TeamManage, AdminAbility::AccountsDelete], true))->values()->all(),
             self::Support => [AdminAbility::CompaniesView, AdminAbility::Impersonate, AdminAbility::UsersView, AdminAbility::AuditView, AdminAbility::SystemView,
                 AdminAbility::InquiriesView, AdminAbility::InquiriesManage],
             self::Finance => [AdminAbility::CompaniesView, AdminAbility::BillingView, AdminAbility::BillingManage, AdminAbility::AuditView],
