@@ -124,7 +124,7 @@ final class CampaignsTest extends TestCase
 
         $this->getJson("/api/v1/campaigns/audience?segment_id={$segment}&template_id={$this->templates['summer_offer']}")
             ->assertOk()->assertJsonPath('data.matched', 4)->assertJsonPath('data.eligible', 3)->assertJsonPath('data.reach_limit', 100000)
-            ->assertJsonPath('data.excluded', ['no_number' => 0, 'opted_out' => 1, 'stopped_marketing' => 0, 'frequency_cap' => 0, 'no_consent_record' => 0]);
+            ->assertJsonPath('data.excluded', ['no_number' => 0, 'opted_out' => 1, 'stopped_marketing' => 0, 'frequency_cap' => 0, 'needs_phone' => 0, 'other_portfolio' => 0, 'no_consent_record' => 0]);
 
         $id = $this->draft(['segment_id' => $segment]);
         $this->postJson("/api/v1/campaigns/{$id}/launch", ['consent_confirmed' => true])->assertOk();
@@ -167,7 +167,7 @@ final class CampaignsTest extends TestCase
     {
         $this->getJson("/api/v1/campaigns/audience?template_id={$this->templates['class_reminder']}")
             ->assertJsonPath('data.matched', 5)->assertJsonPath('data.eligible', 5)
-            ->assertJsonPath('data.excluded', ['no_number' => 0, 'opted_out' => 0, 'stopped_marketing' => 0, 'frequency_cap' => 0]);
+            ->assertJsonPath('data.excluded', ['no_number' => 0, 'opted_out' => 0, 'stopped_marketing' => 0, 'frequency_cap' => 0, 'needs_phone' => 0, 'other_portfolio' => 0]);
 
         $id = $this->draft(['name' => 'Reminder', 'template_id' => $this->templates['class_reminder'], 'variables' => []]);
         $this->postJson("/api/v1/campaigns/{$id}/launch", ['consent_confirmed' => true])->assertOk();
@@ -201,7 +201,7 @@ final class CampaignsTest extends TestCase
 
         $this->getJson("/api/v1/campaigns/audience?segment_id={$segment}&template_id={$this->templates['summer_offer']}")
             ->assertJsonPath('data.matched', 4)->assertJsonPath('data.eligible', 2)
-            ->assertJsonPath('data.excluded', ['no_number' => 0, 'opted_out' => 1, 'stopped_marketing' => 1, 'frequency_cap' => 0, 'no_consent_record' => 0]);
+            ->assertJsonPath('data.excluded', ['no_number' => 0, 'opted_out' => 1, 'stopped_marketing' => 1, 'frequency_cap' => 0, 'needs_phone' => 0, 'other_portfolio' => 0, 'no_consent_record' => 0]);
 
         $id = $this->draft(['segment_id' => $segment]);
         $this->postJson("/api/v1/campaigns/{$id}/launch", ['consent_confirmed' => true])->assertOk();
