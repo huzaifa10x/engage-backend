@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Messaging\Services;
 
 use App\Application\WhatsApp\MarketingMessages;
+use App\Application\WhatsApp\OwnNumbers;
 use App\Domain\Chatbots\Jobs\ChatbotDelivery;
 use App\Domain\Messaging\Enums\MessageStatus;
 use App\Domain\Messaging\Events\MessageStored;
@@ -33,6 +34,10 @@ final class StatusApplier
         }
 
         $message = Message::query()->where('wamid', $wamid)->lockForUpdate()->first();
+        // The test message of Connect own number (Super Admin): it is no chat message.
+        if ($message === null && app(OwnNumbers::class)->testStatus($wamid, $status)) {
+            return null;
+        }
         if ($message === null) {
             // The send job may not have stored the wamid yet (status webhook raced the API
             // response): retry the webhook later. A status still unknown 10 minutes after Meta sent

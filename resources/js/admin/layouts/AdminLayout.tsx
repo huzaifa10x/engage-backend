@@ -40,6 +40,12 @@ const NAV: NavSection[] = [
                 ability: "companies.view",
                 match: "/admin/numbers",
             },
+            {
+                label: "Own numbers",
+                href: "/admin/own-numbers",
+                ability: "numbers.connect",
+                match: "/admin/own-numbers",
+            },
         ],
     },
     {
@@ -122,7 +128,8 @@ export default function AdminLayout({
     title: string;
     children: ReactNode;
 }) {
-    const { auth, flash, env, newInquiries } = usePage<SharedProps>().props;
+    const { auth, flash, env, newInquiries, ownNumberAlerts } =
+        usePage<SharedProps>().props;
     const url = usePage().url.split("?")[0] ?? "";
     const [toast, setToast] = useState<{
         tone: "good" | "bad";
@@ -208,6 +215,19 @@ export default function AdminLayout({
                                                                 >
                                                                     {
                                                                         newInquiries
+                                                                    }
+                                                                </span>
+                                                            )}
+                                                        {item.href ===
+                                                            "/admin/own-numbers" &&
+                                                            (ownNumberAlerts ??
+                                                                0) > 0 && (
+                                                                <span
+                                                                    className="ml-auto rounded-full bg-bad px-1.5 text-[11px] leading-5 font-bold text-white"
+                                                                    aria-label={`${ownNumberAlerts} need attention`}
+                                                                >
+                                                                    {
+                                                                        ownNumberAlerts
                                                                     }
                                                                 </span>
                                                             )}

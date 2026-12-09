@@ -13,6 +13,8 @@ Schedule::command('engage:coexistence:import')->everyMinute()->onOneServer()->wi
 // Fallback for when Meta sends no webhook: a disconnection at Meta shows here within two minutes.
 // (With a webhook it is seconds.) Costs two small API calls per connected account per run.
 Schedule::command('engage:whatsapp:verify-access')->everyFifteenMinutes()->onOneServer()->withoutOverlapping();
+// Connect own number (Super Admin): tokens, webhook subscriptions, quality and blue tick, once a day.
+Schedule::command('engage:own-numbers:check')->dailyAt('06:20')->onOneServer()->withoutOverlapping();
 Schedule::command('engage:coexistence:watch')->everyTenMinutes()->onOneServer()->withoutOverlapping();
 Schedule::command('engage:billing:reconcile')->hourly()->onOneServer()->withoutOverlapping();
 Schedule::command('engage:retention:apply')->dailyAt('02:30')->onOneServer()->withoutOverlapping();

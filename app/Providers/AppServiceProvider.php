@@ -43,6 +43,7 @@ use App\Domain\WhatsApp\Events\MetaAccessRejected;
 use App\Domain\WhatsApp\Jobs\VerifyMetaAccess;
 use App\Domain\WhatsApp\Models\EmbeddedSignupAttempt;
 use App\Domain\WhatsApp\Models\PhoneNumber;
+use App\Domain\WhatsApp\Models\PlatformMetaToken;
 use App\Domain\WhatsApp\Models\WabaAccount;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -115,6 +116,7 @@ class AppServiceProvider extends ServiceProvider
             'impersonation' => ImpersonationSession::class,
             'waba_account' => WabaAccount::class,
             'phone_number' => PhoneNumber::class,
+            'platform_meta_token' => PlatformMetaToken::class,
             'signup_attempt' => EmbeddedSignupAttempt::class,
             'contact' => Contact::class,
             'enquiry' => Enquiry::class,

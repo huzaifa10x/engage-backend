@@ -33,6 +33,9 @@ use Illuminate\Support\Carbon;
  * @property ?array<string, mixed> $permission_error
  * @property ?bool $events_permission
  * @property ?Carbon $events_permission_checked_at
+ * @property string $connection_type signup (the customer's token) | own (a portfolio token, Super Admin)
+ * @property ?string $platform_token_id
+ * @property ?Carbon $subscription_checked_at
  */
 class WabaAccount extends Model
 {
@@ -44,6 +47,7 @@ class WabaAccount extends Model
         'is_subscribed_to_webhooks', 'connected_at', 'disconnected_at', 'disconnect_reason', 'last_synced_at',
         'mm_status', 'mm_meta_status', 'mm_terms_status', 'mm_consent_source', 'mm_requested_at', 'mm_request_error',
         'mm_onboarded_at', 'mm_status_synced_at', 'permission_error_at', 'permission_error', 'events_permission', 'events_permission_checked_at',
+        'connection_type', 'platform_token_id', 'subscription_checked_at',
     ];
 
     protected function casts(): array
@@ -61,12 +65,19 @@ class WabaAccount extends Model
             'permission_error' => 'array',
             'events_permission' => 'boolean',
             'events_permission_checked_at' => 'datetime',
+            'subscription_checked_at' => 'datetime',
             'attention_detail' => 'array',
             'mm_status' => MarketingMessagesStatus::class,
             'mm_requested_at' => 'datetime',
             'mm_onboarded_at' => 'datetime',
             'mm_status_synced_at' => 'datetime',
         ];
+    }
+
+    /** Connected by 10X Digital with a portfolio token (Super Admin › Own numbers), not by the signup popup. */
+    public function isOwn(): bool
+    {
+        return $this->getAttribute('connection_type') === 'own';
     }
 
     /** @return BelongsTo<MetaAccessToken, $this> */

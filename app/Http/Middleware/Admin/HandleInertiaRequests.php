@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware\Admin;
 
+use App\Application\WhatsApp\OwnNumberHealthCheck;
 use App\Domain\Billing\Models\SalesLead;
 use App\Domain\Identity\Enums\AdminAbility;
 use App\Domain\Identity\Models\PlatformAdmin;
@@ -41,9 +42,19 @@ final class HandleInertiaRequests extends Middleware
                     ? SalesLead::query()->where('status', 'new')->count()
                     : 0;
             },
+            // Own numbers (and their portfolio tokens) the daily check found a problem with: sidebar badge.
+            'ownNumberAlerts' => function () use ($request) {
+                $admin = $request->user('admin');
+
+                return $admin instanceof PlatformAdmin && in_array(AdminAbility::NumbersConnect->value, $admin->abilityValues(), true)
+                    ? app(OwnNumberHealthCheck::class)->attentionCount()
+                    : 0;
+            },
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
+                // Meta's own code and message under "Details" (Own numbers), for support to look up.
+                'details' => fn () => $request->session()->get('details'),
             ],
             'env' => app()->environment(),
         ];

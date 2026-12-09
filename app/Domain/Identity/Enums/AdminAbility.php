@@ -20,4 +20,5 @@ enum AdminAbility: string
     case InquiriesManage = 'inquiries.manage';     // status, internal notes
     case TeamManage = 'team.manage';               // platform admins
     case AccountsDelete = 'accounts.delete';       // permanently delete companies and users (Super Admin only)
+    case NumbersConnect = 'numbers.connect';       // Connect own number: portfolio tokens, register, disconnect (Super Admin, Operations)
 }

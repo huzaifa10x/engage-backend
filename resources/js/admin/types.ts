@@ -9,9 +9,15 @@ export type Admin = {
 
 export type SharedProps = {
     auth: { admin: Admin | null };
-    flash: { success?: string | null; error?: string | null };
+    flash: {
+        success?: string | null;
+        error?: string | null;
+        details?: string | null;
+    };
     /** Website inquiries still marked New (sidebar badge). */
     newInquiries?: number;
+    /** Own numbers and portfolio tokens the daily check found a problem with (sidebar badge). */
+    ownNumberAlerts?: number;
     env: string;
     errors: Record<string, string>;
 };
@@ -29,7 +35,13 @@ export type Paginated<T> = {
 
 export type PlanOption = { id: string; label: string; plan_key: string };
 
-export type PlanMixRow = { key: string; name: string; companies: number; trialing: number; mrr_minor: number };
+export type PlanMixRow = {
+    key: string;
+    name: string;
+    companies: number;
+    trialing: number;
+    mrr_minor: number;
+};
 
 export type Kpis = {
     companies: number;
@@ -43,4 +55,4 @@ export type Kpis = {
     users: number;
 };
 
-export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'brand' | 'grey';
+export type Tone = "good" | "warn" | "bad" | "info" | "brand" | "grey";

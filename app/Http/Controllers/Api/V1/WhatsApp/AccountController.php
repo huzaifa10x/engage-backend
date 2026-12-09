@@ -60,6 +60,10 @@ final class AccountController extends Controller
     public function destroy(Request $request, WabaAccount $account, ManageChannels $channels): Response
     {
         $data = $request->validate(['reason' => ['nullable', 'string', 'max:500'], 'confirm' => ['nullable', 'string', 'max:20']]);
+        // Numbers 10X Digital connected from its own portfolio are disconnected in the Super Admin.
+        if ($account->isOwn()) {
+            throw ValidationException::withMessages(['confirm' => 'This number is managed by 10X Digital. Ask support to disconnect it.']);
+        }
         // Audit APP-013: never one click. The person types the last 4 digits of one of the account's
         // numbers (or "disconnect" when it has none) before the numbers stop reaching engageX.
         $answers = $account->phoneNumbers()->pluck('display_phone_number')

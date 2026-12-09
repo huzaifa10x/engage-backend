@@ -36,6 +36,19 @@ use Illuminate\Support\Carbon;
  * @property ?array<string, mixed> $capabilities
  * @property ?string $pin_secret_id
  * @property ?Carbon $app_sync_expires_at
+ * @property ?Carbon $registered_at
+ * @property ?string $name_status
+ * @property ?string $platform_type
+ * @property ?string $oba_status
+ * @property ?Carbon $register_locked_until
+ * @property ?string $test_wamid
+ * @property ?Carbon $test_sent_at
+ * @property ?Carbon $test_delivered_at
+ * @property ?Carbon $last_webhook_at
+ * @property ?string $billing_confirmed_by
+ * @property ?Carbon $billing_confirmed_at
+ * @property ?list<string> $health_problems
+ * @property ?Carbon $health_checked_at
  * @property ?WabaAccount $wabaAccount
  */
 class PhoneNumber extends Model
@@ -47,6 +60,8 @@ class PhoneNumber extends Model
         'quality_rating', 'messaging_limit_tier', 'throughput_level', 'code_verification_status', 'platform_type',
         'is_official_business_account', 'is_on_biz_app', 'status', 'onboarding_type', 'coexistence_status',
         'app_sync_started_at', 'app_sync_expires_at', 'max_mps', 'capabilities', 'pin_secret_id', 'registered_at', 'last_synced_at',
+        'oba_status', 'register_locked_until', 'test_wamid', 'test_sent_at', 'test_delivered_at', 'last_webhook_at',
+        'billing_confirmed_by', 'billing_confirmed_at', 'health_problems', 'health_checked_at',
     ];
 
     protected $hidden = ['pin_secret_id'];
@@ -65,6 +80,13 @@ class PhoneNumber extends Model
             'app_sync_started_at' => 'datetime',
             'disconnected_at' => 'datetime',
             'app_sync_expires_at' => 'datetime',
+            'register_locked_until' => 'datetime',
+            'test_sent_at' => 'datetime',
+            'test_delivered_at' => 'datetime',
+            'last_webhook_at' => 'datetime',
+            'billing_confirmed_at' => 'datetime',
+            'health_problems' => 'array',
+            'health_checked_at' => 'datetime',
             'registered_at' => 'datetime',
             'last_synced_at' => 'datetime',
             'attention_since' => 'datetime',

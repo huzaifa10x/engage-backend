@@ -691,6 +691,20 @@ final class GraphClient
         return isset($body['business_verification_status']) ? strtoupper((string) $body['business_verification_status']) : null;
     }
 
+    /**
+     * GET /<PHONE_NUMBER_ID>?fields=…official_business_account — what the own-number health card
+     * shows (Super Admin): name, name status, quality, verification and the blue-tick status.
+     *
+     * @return array<string, mixed>
+     */
+    public function getNumberHealth(string $phoneNumberId, string $token): array
+    {
+        return $this->getWithFieldFallback($phoneNumberId,
+            ['id', 'display_phone_number', 'verified_name', 'name_status', 'quality_rating', 'code_verification_status', 'platform_type', 'official_business_account'],
+            ['id', 'display_phone_number', 'verified_name', 'name_status', 'quality_rating', 'code_verification_status', 'platform_type', 'is_official_business_account'],
+            $token);
+    }
+
     /** @return list<array<string, mixed>> GET /<WABA_ID>/phone_numbers */
     public function listPhoneNumbers(string $wabaId, string $token): array
     {

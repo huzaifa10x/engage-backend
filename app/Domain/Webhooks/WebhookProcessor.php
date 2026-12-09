@@ -75,6 +75,22 @@ final class WebhookProcessor
             return;
         }
 
+        // Own numbers (one portfolio token can reach numbers no workspace uses): events are routed
+        // by phone_number_id, and those for numbers engageX does not know are dropped.
+        if ($waba !== null && $waba->isOwn() && $row->phone_number_id !== null) {
+            $number = $this->context->bypass(fn () => PhoneNumber::query()->where('waba_account_id', $waba->id)
+                ->where('phone_number_id', $row->phone_number_id)->where('status', '!=', 'disconnected')->first());
+            if ($number === null) {
+                $this->mark($row, ProcessResult::Ignored->value, 'unknown_number', null);
+
+                return;
+            }
+            // The health card's "last event under 24h old" (written at most once a minute).
+            if (Cache::add('own-number:last-event:'.$number->id, 1, now()->addMinute())) {
+                $this->context->bypass(fn () => PhoneNumber::query()->whereKey($number->id)->update(['last_webhook_at' => now()]));
+            }
+        }
+
         try {
             $result = $this->dispatch($row, $value, $occurredAt, $waba, $tenant);
             $this->mark($row, $result->value, null, $tenant?->id);

@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\InquiryController;
 use App\Http\Controllers\Admin\InvoiceController;
 use App\Http\Controllers\Admin\NumberController;
 use App\Http\Controllers\Admin\OverviewController;
+use App\Http\Controllers\Admin\OwnNumberController;
 use App\Http\Controllers\Admin\PlanController;
 use App\Http\Controllers\Admin\SecurityController;
 use App\Http\Controllers\Admin\SubscriptionController;
@@ -80,6 +81,20 @@ Route::middleware(['auth:admin', 'admin.context', TrackAdminSession::class])->gr
 
     Route::get('numbers', [NumberController::class, 'index'])->middleware('admin.can:companies.view')->name('numbers.index');
     Route::post('numbers/{number}/refresh', [NumberController::class, 'refresh'])->middleware(['admin.can:companies.manage', 'throttle:20,1'])->name('numbers.refresh');
+
+    // Connect own number: numbers in the engageX app's own portfolio, connected with a system-user token.
+    Route::middleware('admin.can:numbers.connect')->prefix('own-numbers')->name('own-numbers.')->group(function () {
+        Route::get('/', [OwnNumberController::class, 'index'])->name('index');
+        Route::post('tokens', [OwnNumberController::class, 'storeToken'])->middleware('throttle:10,1')->name('tokens.store');
+        Route::put('tokens/{token}', [OwnNumberController::class, 'replaceToken'])->middleware('throttle:10,1')->name('tokens.replace');
+        Route::post('connect', [OwnNumberController::class, 'connect'])->middleware('throttle:10,1')->name('connect');
+        Route::post('check', [OwnNumberController::class, 'check'])->middleware('throttle:6,1')->name('check');
+        Route::post('{number}/register', [OwnNumberController::class, 'register'])->middleware('throttle:10,1')->name('register');
+        Route::post('{number}/subscribe', [OwnNumberController::class, 'subscribe'])->middleware('throttle:10,1')->name('subscribe');
+        Route::post('{number}/test', [OwnNumberController::class, 'test'])->middleware('throttle:10,1')->name('test');
+        Route::put('{number}/billing', [OwnNumberController::class, 'billing'])->name('billing');
+        Route::post('{number}/disconnect', [OwnNumberController::class, 'disconnect'])->name('disconnect');
+    });
 
     Route::get('webhooks', [WebhookLogController::class, 'index'])->middleware('admin.can:system.view')->name('webhooks.index');
     Route::get('conversions', ConversionsMonitorController::class)->middleware('admin.can:system.view')->name('conversions.index');
