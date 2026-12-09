@@ -42,7 +42,7 @@ final class ContactResource extends JsonResource
             // Usernames and BSUID: false when WhatsApp did not share a phone ("Phone hidden": the
             // customer uses a username; replies still work through their BSUID). Inside a chat, the
             // phone shows only within 30 days of a chat on that number.
-            'phone_known' => $shown,
+            'phone_known' => $shown && $this->wa_id !== null,
             'phone_source' => $this->phone_source,
             'username_seen_at' => $this->username_seen_at?->toIso8601String(),
             'reachable' => $this->wa_id !== null || $this->bsuid !== null,
