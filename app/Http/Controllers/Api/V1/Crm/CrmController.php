@@ -552,7 +552,7 @@ final class CrmController extends Controller
 
     /**
      * @param  array<int, array<string, mixed>>  $rules
-     * @return array{matched: int, eligible_marketing: int, eligible_utility: int}
+     * @return array{matched: int, eligible_marketing: int, eligible_utility: int, split: array{has_phone: int, username_only: int}}
      */
     private function counts(string $match, array $rules): array
     {
@@ -564,6 +564,8 @@ final class CrmController extends Controller
             'matched' => $base()->count(),
             'eligible_marketing' => $reachable($base())->where('consent_state', ConsentState::OptedIn->value)->where('marketing_opted_out', false)->count(),
             'eligible_utility' => $reachable($base())->count(),
+            // WhatsApp usernames: reachable with a phone, and by username only (their WhatsApp user ID).
+            'split' => ['has_phone' => $reachable($base())->whereNotNull('wa_id')->count(), 'username_only' => $reachable($base())->whereNull('wa_id')->count()],
         ];
     }
 

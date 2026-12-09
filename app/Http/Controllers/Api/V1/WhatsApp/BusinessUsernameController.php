@@ -60,9 +60,9 @@ final class BusinessUsernameController extends Controller
         try {
             $result = $this->usernames->request($phoneNumber, $data['username'], (bool) ($data['reserved'] ?? false), (bool) ($data['force_transfer'] ?? false));
         } catch (UsernameRefused $e) {
-            return response()->json(['error' => ['code' => 'username_refused', 'message' => $e->getMessage(), 'reason' => $e->reason]], 422);
+            return response()->json(['error' => ['code' => 'username_refused', 'message' => $e->getMessage(), 'details' => ['reason' => $e->reason]]], 422);
         } catch (MetaApiException $e) {
-            return response()->json(['error' => ['code' => 'username_meta_error'] + ['message' => ($x = BusinessUsernames::explain($e))['message'], 'meta_code' => $x['code'], 'action' => $x['action']]], 422);
+            return $this->metaError($e);
         }
 
         return response()->json(['data' => $this->usernames->card($phoneNumber, false) + ['can_edit' => true, 'secured' => $result['secured'], 'result_status' => $result['status']]]);
@@ -74,10 +74,18 @@ final class BusinessUsernameController extends Controller
         try {
             $this->usernames->release($phoneNumber);
         } catch (MetaApiException $e) {
-            return response()->json(['error' => ['code' => 'username_meta_error'] + ['message' => ($x = BusinessUsernames::explain($e))['message'], 'meta_code' => $x['code'], 'action' => $x['action']]], 422);
+            return $this->metaError($e);
         }
 
         return response()->json(['data' => $this->usernames->card($phoneNumber, false) + ['can_edit' => true]]);
+    }
+
+    /** Meta's refusal in the standard error shape; details.action tells the card what to offer (see BusinessUsernames::explain). */
+    private function metaError(MetaApiException $e): JsonResponse
+    {
+        $x = BusinessUsernames::explain($e);
+
+        return response()->json(['error' => ['code' => 'username_meta_error', 'message' => $x['message'], 'details' => ['meta_code' => $x['code'], 'action' => $x['action']]]], 422);
     }
 
     private function canEdit(): bool

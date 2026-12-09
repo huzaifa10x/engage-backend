@@ -14,6 +14,8 @@ use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Models\TenantMembership;
 use App\Domain\WhatsApp\Models\PhoneNumber;
 use App\Domain\WhatsApp\Models\WabaAccount;
+use App\Domain\WhatsApp\Services\BusinessUsernames;
+use App\Infrastructure\Meta\MetaApiException;
 use App\Notifications\NumberQualityNotification;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -159,6 +161,12 @@ final class UsernamesBsuidP1Test extends TestCase
         $this->assertCount(1, $q(['field' => 'has_username', 'op' => 'is', 'value' => 'no']));
         // Country from the BSUID prefix works in segments.
         $this->assertCount(1, $q(['field' => 'country', 'op' => 'is', 'value' => ['ae']]));
+
+        // The segment preview splits who is reachable with a phone and by username only.
+        $this->postJson('/api/v1/segments/preview', ['match' => 'all', 'rules' => []])->assertOk()
+            ->assertJsonPath('data.split', ['has_phone' => 1, 'username_only' => 1]);
+        $this->postJson('/api/v1/segments/preview', ['match' => 'all', 'rules' => [['field' => 'phone_known', 'op' => 'is', 'value' => 'hidden']]])->assertOk()
+            ->assertJsonPath('data.matched', 1)->assertJsonPath('data.split.username_only', 1);
     }
 
     public function test_ask_for_phone_number_sends_the_button_and_the_reply_saves_the_phone(): void
@@ -184,6 +192,11 @@ final class UsernamesBsuidP1Test extends TestCase
             $this->assertSame('contact_request', $c->phone_source);
             $this->assertTrue(DB::table('timeline_events')->where('contact_id', $c->id)->where('type', 'contact.phone_shared')->exists());
         });
+        // The chat shows the shared card as text, and marks it as the answer.
+        $shared = $this->getJson("/api/v1/conversations/{$chat->id}/messages")->assertOk()->json('data.0');
+        $this->assertSame('contacts', $shared['type']);
+        $this->assertSame('Ahmed M · +971 50 123 4567', $shared['body']);
+        $this->assertSame('contact_request', $shared['content']['origin']);
         // Now known: no second ask.
         $this->postJson("/api/v1/conversations/{$chat->id}/request-phone")->assertUnprocessable();
     }
@@ -226,7 +239,7 @@ final class UsernamesBsuidP1Test extends TestCase
         foreach (['my..name', '.abc', 'abc.', '12345', 'ab', 'www.shop', 'shop.ae', 'Shop!'] as $bad) {
             $this->postJson($url.'/check', ['username' => $bad])->assertOk()->assertJsonPath('data.valid', false);
         }
-        $this->postJson($url, ['username' => 'my..name'])->assertUnprocessable()->assertJsonPath('error.reason', 'invalid');
+        $this->postJson($url, ['username' => 'my..name'])->assertUnprocessable()->assertJsonPath('error.details.reason', 'invalid');
         $this->postJson($url.'/check', ['username' => 'my_id'])->assertJsonPath('data.valid', true);
 
         Http::fake([$base.'*' => fn (Request $r) => $r->method() === 'POST' ? Http::response(['status' => 'reserved']) : Http::response(['data' => []])]);
@@ -237,7 +250,7 @@ final class UsernamesBsuidP1Test extends TestCase
 
         // Custom names: 2 changes in 14 days.
         $this->postJson($url, ['username' => 'desert.drive'])->assertOk();
-        $this->postJson($url, ['username' => 'desert_drive'])->assertUnprocessable()->assertJsonPath('error.reason', 'limit');
+        $this->postJson($url, ['username' => 'desert_drive'])->assertUnprocessable()->assertJsonPath('error.details.reason', 'limit');
 
         // Admins edit; other teammates who see the number can only view the card.
         $this->actingAsMember($this->addMember($this->tenant, SystemRole::Admin));
@@ -255,7 +268,13 @@ final class UsernamesBsuidP1Test extends TestCase
         $this->actingAsMember($this->owner);
 
         $this->postJson("/api/v1/phone-numbers/{$this->numberA->id}/username", ['username' => 'desertdrive'])
-            ->assertUnprocessable()->assertJsonPath('error.meta_code', 147005)->assertJsonPath('error.action', 'force_transfer');
+            ->assertUnprocessable()->assertJsonPath('error.details.meta_code', 147005)->assertJsonPath('error.details.action', 'force_transfer');
+        // Every mapped code: the action the card offers.
+        $expected = [147001 => 'suggestions', 147002 => 'messaging_limit', 147003 => 'link_account', 147004 => 'link_account', 147005 => 'force_transfer',
+            147006 => 'locked', 147007 => 'release_reserved', 133010 => 'not_registered', 130429 => 'retry_later', 10 => 'connection', 33 => 'connection', 999 => null];
+        foreach ($expected as $code => $action) {
+            $this->assertSame($action, BusinessUsernames::explain(new MetaApiException('x', 400, $code))['action'], "code {$code}");
+        }
     }
 
     public function test_a_revoked_username_updates_the_card_and_alerts_the_owner(): void

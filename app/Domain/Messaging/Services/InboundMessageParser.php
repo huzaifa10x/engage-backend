@@ -47,6 +47,14 @@ final class InboundMessageParser
                 $reply = $payload['button_reply'] ?? $payload['list_reply'] ?? $payload['nfm_reply'] ?? [];
                 $body = $reply['title'] ?? $reply['body'] ?? null;
                 break;
+            case 'contacts':
+                // A shared contact card; "Share phone number" (origin contact_request) answers "Ask for phone number".
+                $cards = array_values(array_filter((array) ($m['contacts'] ?? []), 'is_array'));
+                $first = $cards[0] ?? [];
+                $phone = is_array($first['phones'][0] ?? null) ? ($first['phones'][0]['phone'] ?? $first['phones'][0]['wa_id'] ?? null) : null;
+                $body = trim(implode(' · ', array_filter([$first['name']['formatted_name'] ?? null, $phone], fn ($v) => is_string($v) && $v !== ''))) ?: null;
+                $payload = ['contacts' => $cards, 'origin' => $first['origin'] ?? $m['origin'] ?? null];
+                break;
             case 'location':
                 $body = trim(($payload['name'] ?? '').' '.($payload['address'] ?? '')) ?: null;
                 break;

@@ -139,7 +139,7 @@ final class ContactsCrmTest extends TestCase
             ->assertStatus(422);
 
         $export = $this->get('/api/v1/contacts/export')->assertOk();
-        $this->assertStringContainsString('+971501110003,Lina,lina@example.com,Lead;Imported,unknown,"Abu Dhabi"', $export->streamedContent());
+        $this->assertStringContainsString('+971501110003,,,Lina,lina@example.com,Lead;Imported,unknown,"Abu Dhabi"', $export->streamedContent());
     }
 
     public function test_crm_data_is_isolated_and_agents_cannot_import(): void
