@@ -174,6 +174,7 @@ final class EntitlementService
             planVersion: $version->version,
             subscriptionStatus: $subscription?->status->value,
             trialEndsAt: $subscription?->trial_ends_at?->toIso8601String(),
+            billingProvider: $subscription?->provider->value,
             entitlements: $entitlements,
         );
     }

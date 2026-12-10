@@ -35,7 +35,7 @@ final class EntitlementController extends Controller
 
         return response()->json(['data' => [
             'plan' => ['key' => $set->planKey, 'name' => $set->planName, 'version' => $set->planVersion],
-            'subscription' => ['status' => $set->subscriptionStatus, 'trial_ends_at' => $set->trialEndsAt],
+            'subscription' => ['status' => $set->subscriptionStatus, 'trial_ends_at' => $set->trialEndsAt, 'provider' => $set->billingProvider],
             'features' => $features,
         ]]);
     }

@@ -511,6 +511,62 @@ final class StripeBillingTest extends TestCase
         $this->postJson('/api/v1/billing/portal', ['flow' => 'manage'])->assertStatus(422); // nothing paid to manage
     }
 
+    public function test_a_trial_can_add_a_card_and_is_first_charged_when_the_trial_ends(): void
+    {
+        $trialEnds = $this->tenantContext()->bypass(fn () => Subscription::query()->where('tenant_id', $this->tenant->id)->live()->value('trial_ends_at'));
+        $trialEnds = Carbon::parse($trialEnds);
+        $this->getJson('/api/v1/billing')->assertOk()->assertJsonPath('data.plan.key', 'pro')->assertJsonPath('data.subscription.status', 'trialing')
+            ->assertJsonPath('data.subscription.self_serve', false)
+            ->assertJsonPath('data.subscription.card_first_charge_at', $trialEnds->toIso8601String());
+        $this->getJson('/api/v1/me')->assertJsonPath('data.entitlements.subscription.provider', 'manual');
+
+        // "Add card": Checkout for the trial plan keeps the trial's end, so nothing is charged today.
+        $this->postJson('/api/v1/billing/checkout', ['plan' => 'pro', 'interval' => 'monthly'])->assertOk();
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/checkout/sessions') && $r['subscription_data']['trial_end'] === $trialEnds->getTimestamp()
+            && $r['payment_method_collection'] === 'always' && $r['subscription_data']['metadata']['tenant_id'] === $this->tenant->id);
+
+        // Stripe saves the card and starts a trialing subscription; no payment is due yet.
+        $this->payCheckout('cs_test_1', 'trialing');
+        $this->remoteSubscription['trial_end'] = $trialEnds->getTimestamp();
+        $this->sessions['cs_test_1']['payment_status'] = 'no_payment_required';
+        $this->remoteCustomer['invoice_settings']['default_payment_method'] = 'pm_new';
+        $this->postJson('/api/v1/billing/return', ['session_id' => 'cs_test_1'])->assertOk()->assertJsonPath('data.status', 'paid');
+        $this->stripeEvent('checkout.session.completed', ['id' => 'cs_test_1'])->assertOk();
+
+        $this->getJson('/api/v1/billing/summary')->assertJsonPath('data.plan.key', 'pro')->assertJsonPath('data.subscription.status', 'trialing')
+            ->assertJsonPath('data.subscription.provider', 'stripe')->assertJsonPath('data.subscription.self_serve', true)
+            ->assertJsonPath('data.subscription.trial_ends_at', $trialEnds->toIso8601String())
+            ->assertJsonPath('data.subscription.card_first_charge_at', null);
+        $this->getJson('/api/v1/billing/payment-method')->assertOk()->assertJsonPath('data.last4', '4242');
+        // The trial banner reads this: the trial now continues on the card instead of ending on Free.
+        $this->getJson('/api/v1/me')->assertJsonPath('data.entitlements.subscription.provider', 'stripe');
+        $this->getJson('/api/v1/tenant/entitlements')->assertJsonPath('data.subscription.provider', 'stripe');
+        // The card can now be changed in the portal like any paid plan's.
+        $this->postJson('/api/v1/billing/portal', ['flow' => 'card'])->assertOk();
+
+        // The trial expiry job leaves it to Stripe: no move to Free when the trial date passes.
+        $this->travelTo($trialEnds->copy()->addHour());
+        Artisan::call('engage:subscriptions:expire-trials');
+        $this->assertSame('pro', $this->planKey());
+        $this->remoteSubscription['status'] = 'active';
+        $this->stripeEvent('customer.subscription.updated', $this->remoteSubscription)->assertOk();
+        $this->getJson('/api/v1/billing/summary')->assertJsonPath('data.plan.key', 'pro')->assertJsonPath('data.subscription.status', 'active');
+    }
+
+    public function test_a_card_added_in_the_last_two_days_of_a_trial_or_for_another_plan_is_charged_now(): void
+    {
+        // Another plan than the trial's: an ordinary upgrade, paid today.
+        $this->postJson('/api/v1/billing/checkout', ['plan' => 'growth', 'interval' => 'monthly'])->assertOk();
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/checkout/sessions') && ! isset($r['subscription_data']['trial_end']) && ! isset($r['payment_method_collection']));
+
+        // Less than Stripe's 48 hours left: the trial plan is paid today too, and the page says so.
+        $this->tenantContext()->bypass(fn () => Subscription::query()->where('tenant_id', $this->tenant->id)->live()->update(['trial_ends_at' => now()->addDay()]));
+        $this->getJson('/api/v1/billing')->assertJsonPath('data.subscription.card_first_charge_at', null);
+        $this->travel(2)->minutes(); // a new Checkout, not the idempotent replay of the first
+        $this->postJson('/api/v1/billing/checkout', ['plan' => 'pro', 'interval' => 'monthly'])->assertOk();
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/checkout/sessions') && $r['metadata']['plan'] === 'pro' && ! isset($r['subscription_data']['trial_end']));
+    }
+
     public function test_a_trial_moves_to_free_straight_away(): void
     {
         $this->getJson('/api/v1/billing')->assertJsonPath('data.can_switch_to_free', true);

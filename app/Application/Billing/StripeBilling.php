@@ -42,6 +42,9 @@ final class StripeBilling
 {
     public const VAT_COUNTRY = 'AE';
 
+    /** Stripe Checkout refuses a subscription trial_end less than 48 hours away; an hour of margin for the open page. */
+    private const CHECKOUT_TRIAL_MIN_HOURS = 49;
+
     /** @var array<string, bool> subscription id → exists in the Stripe account in use (per request) */
     private array $known = [];
 
@@ -57,6 +60,23 @@ final class StripeBilling
     public static function vatApplies(Tenant $tenant): bool
     {
         return strtoupper((string) $tenant->country) === self::VAT_COUNTRY;
+    }
+
+    /**
+     * When the workspace is on an engageX trial of $planKey (not yet on Stripe), the trial end that a
+     * Checkout for that plan keeps, so the card is saved now and first charged then. Null when there
+     * is no such trial, or when it ends within Stripe's minimum for a Checkout trial (48 hours): the
+     * plan is then paid for straight away.
+     */
+    public static function trialCarriedTo(Tenant $tenant, string $planKey): ?Carbon
+    {
+        $live = app(TenantContext::class)->bypass(fn () => Subscription::query()->where('tenant_id', $tenant->id)->live()->with('planVersion.plan')->first());
+        if ($live === null || $live->status !== SubscriptionStatus::Trialing || $live->provider === BillingProvider::Stripe
+            || $live->trial_ends_at === null || ($live->planVersion->plan->key ?? null) !== $planKey) {
+            return null;
+        }
+
+        return $live->trial_ends_at->gt(now()->addHours(self::CHECKOUT_TRIAL_MIN_HOURS)) ? $live->trial_ends_at->copy() : null;
     }
 
     // ── Customer ───────────────────────────────────────────────────────────────────────────
@@ -145,6 +165,9 @@ final class StripeBilling
         }
         $customer = $this->existingCustomer($tenant);
         $email = $tenant->billing_email ?: $actor?->user()->value('email');
+        // Adding a card during a trial of this plan: the card is saved now and the first charge waits
+        // for the trial's end, so the trial days are not lost.
+        $trialEnd = self::trialCarriedTo($tenant, $plan->key);
         $base = (string) config('engage.frontend_url');
 
         $session = $this->withCatalog($version, fn (): array => $this->stripe->post('checkout/sessions', array_filter([
@@ -164,14 +187,19 @@ final class StripeBilling
             'automatic_tax' => $automaticTax ? ['enabled' => 'true'] : null,
             'tax_id_collection' => ['enabled' => 'true'],
             'billing_address_collection' => 'required',
-            'subscription_data' => ['metadata' => ['tenant_id' => $tenant->id, 'plan_version_id' => $version->id]],
+            'subscription_data' => array_filter([
+                'metadata' => ['tenant_id' => $tenant->id, 'plan_version_id' => $version->id],
+                'trial_end' => $trialEnd?->getTimestamp(),
+            ]),
+            // With a trial nothing is charged today; Stripe must still collect the card.
+            'payment_method_collection' => $trialEnd !== null ? 'always' : null,
             'metadata' => ['tenant_id' => $tenant->id, 'plan' => $plan->key, 'interval' => $interval],
             'success_url' => $base.'/billing/return?session_id={CHECKOUT_SESSION_ID}',
             'cancel_url' => $base.'/billing?canceled=1',
         ]), // A double click within the same minute opens the same Checkout, not a second subscription.
             'checkout:'.$tenant->id.':'.$version->id.':'.$interval.':'.intdiv(time(), 60)));
 
-        $this->audit->record('billing.checkout_started', $tenant, meta: ['plan' => $plan->key, 'interval' => $interval]);
+        $this->audit->record('billing.checkout_started', $tenant, meta: array_filter(['plan' => $plan->key, 'interval' => $interval, 'trial_end' => $trialEnd?->toIso8601String()]));
 
         return (string) $session['url'];
     }

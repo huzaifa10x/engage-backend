@@ -18,6 +18,8 @@ final readonly class EntitlementSet
         public ?string $subscriptionStatus,
         public ?string $trialEndsAt,
         public array $entitlements,
+        /** 'stripe' when the subscription (a trial included) is paid by card through Stripe. */
+        public ?string $billingProvider = null,
     ) {}
 
     public function get(FeatureKey $feature): Entitlement
@@ -42,6 +44,7 @@ final readonly class EntitlementSet
             'subscription_status' => $this->subscriptionStatus,
             'trial_ends_at' => $this->trialEndsAt,
             'entitlements' => array_map(fn (Entitlement $e) => $e->toArray(), $this->entitlements),
+            'billing_provider' => $this->billingProvider,
         ];
     }
 
@@ -50,7 +53,7 @@ final readonly class EntitlementSet
     {
         return [
             'plan' => ['key' => $this->planKey, 'name' => $this->planName, 'version' => $this->planVersion],
-            'subscription' => ['status' => $this->subscriptionStatus, 'trial_ends_at' => $this->trialEndsAt],
+            'subscription' => ['status' => $this->subscriptionStatus, 'trial_ends_at' => $this->trialEndsAt, 'provider' => $this->billingProvider],
             'features' => (object) array_map(fn (Entitlement $e) => $e->toResponseArray(), $this->entitlements),
         ];
     }
@@ -66,6 +69,7 @@ final readonly class EntitlementSet
             $data['subscription_status'],
             $data['trial_ends_at'],
             array_map(fn (array $e) => Entitlement::fromArray($e), $data['entitlements']),
+            $data['billing_provider'] ?? null,
         );
     }
 }

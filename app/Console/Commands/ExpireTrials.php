@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Domain\Billing\Enums\BillingProvider;
 use App\Domain\Billing\Enums\SubscriptionStatus;
 use App\Domain\Billing\Models\Subscription;
 use App\Domain\Billing\SubscriptionService;
@@ -24,6 +25,8 @@ final class ExpireTrials extends Command
 
         $context->bypass(fn () => Subscription::query()
             ->where('status', SubscriptionStatus::Trialing)
+            // A trial with a card on Stripe is ended by Stripe (charged, or cancelled) through its webhooks.
+            ->where('provider', '!=', BillingProvider::Stripe->value)
             ->where('trial_ends_at', '<=', now())
             ->lazyById(200)
             ->each(function (Subscription $subscription) use ($subscriptions, &$expired): void {

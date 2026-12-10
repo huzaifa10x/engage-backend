@@ -85,6 +85,9 @@ final class BillingController extends Controller
                 'cancel_at' => $subscription->cancel_at?->toIso8601String(),
                 // Paid by card through Stripe: changed in the Customer Portal. Otherwise set up by 10X Digital.
                 'self_serve' => $selfServe,
+                // On an engageX trial: adding a card (Checkout for the trial plan) is first charged on
+                // this date. Null when there is no trial or it ends too soon: the plan is then paid now.
+                'card_first_charge_at' => StripeBilling::trialCarriedTo($tenant, $currentKey)?->toIso8601String(),
                 // No grace period: while past due the paid features are paused (messaging keeps working).
                 'paused' => $subscription->status === SubscriptionStatus::PastDue,
                 'scheduled_change' => $scheduled === null ? null : [
