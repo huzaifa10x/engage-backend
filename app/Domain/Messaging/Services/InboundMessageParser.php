@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domain\Messaging\Services;
 
+use App\Infrastructure\Meta\MetaShape;
+
 /**
  * Turns one Cloud API message object (incoming `messages[]`, `message_echoes[]`, or a history
  * thread message) into our message columns. Unknown types are kept verbatim in `content`.
@@ -53,7 +55,7 @@ final class InboundMessageParser
                 $first = $cards[0] ?? [];
                 $phone = is_array($first['phones'][0] ?? null) ? ($first['phones'][0]['phone'] ?? $first['phones'][0]['wa_id'] ?? null) : null;
                 $body = trim(implode(' · ', array_filter([$first['name']['formatted_name'] ?? null, $phone], fn ($v) => is_string($v) && $v !== ''))) ?: null;
-                $payload = ['contacts' => $cards, 'origin' => $first['origin'] ?? $m['origin'] ?? null];
+                $payload = ['contacts' => $cards, 'origin' => MetaShape::string(['card' => $first, 'message' => $m], 'contact_request.origin_keys')];
                 break;
             case 'location':
                 $body = trim(($payload['name'] ?? '').' '.($payload['address'] ?? '')) ?: null;

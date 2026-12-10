@@ -10,6 +10,7 @@ use App\Domain\Crm\Services\ContactRecord;
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Timeline\Timeline;
 use App\Domain\WhatsApp\Models\PhoneNumber;
+use App\Infrastructure\Meta\MetaShape;
 
 /**
  * "Ask for phone number" (brief III.3). Meta's fixed share-contact-info button
@@ -39,9 +40,9 @@ final class ContactRequests
         $text = trim((string) $body) !== '' ? mb_substr(trim((string) $body), 0, 1024) : self::DEFAULT_BODY;
 
         return ['type' => 'interactive', 'body' => $text, 'content' => [
-            'type' => 'request_contact_info',
+            'type' => (string) MetaShape::config('contact_request.interactive_type'),
             'body' => ['text' => $text],
-            'action' => ['name' => 'request_contact_info'],
+            'action' => (array) MetaShape::config('contact_request.action'),
         ]];
     }
 
@@ -59,13 +60,14 @@ final class ContactRequests
             return null;
         }
         $card = (array) ($message['contacts'][0] ?? []);
-        $origin = $card['origin'] ?? $message['origin'] ?? $message['contacts_origin'] ?? null;
-        if ($origin !== 'contact_request') {
+        // Where `origin` sits and which phone field to read: config meta_identity.contact_request.
+        $origin = MetaShape::string(['card' => $card, 'message' => $message], 'contact_request.origin_keys');
+        if ($origin !== MetaShape::config('contact_request.origin_value')) {
             return null;
         }
         $digits = null;
         foreach ((array) ($card['phones'] ?? []) as $phone) {
-            $digits = is_array($phone) ? (self::digits($phone['wa_id'] ?? null) ?? self::digits($phone['phone'] ?? null)) : null;
+            $digits = is_array($phone) ? self::digits(MetaShape::string($phone, 'contact_request.phone_keys')) : null;
             if ($digits !== null) {
                 break;
             }

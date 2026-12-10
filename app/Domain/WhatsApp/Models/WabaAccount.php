@@ -105,6 +105,7 @@ class WabaAccount extends Model
     /** @return HasMany<PhoneNumber, $this> */
     public function phoneNumbers(): HasMany
     {
-        return $this->hasMany(PhoneNumber::class);
+        // chaperone(): each loaded number knows its account without another query (PhoneNumberResource reads it).
+        return $this->hasMany(PhoneNumber::class)->chaperone('wabaAccount');
     }
 }

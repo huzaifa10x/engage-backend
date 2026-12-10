@@ -10,6 +10,7 @@ use App\Domain\Tenancy\TenantContext;
 use App\Domain\WhatsApp\Models\PhoneNumber;
 use App\Infrastructure\Meta\GraphClient;
 use App\Infrastructure\Meta\MetaApiException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -80,6 +81,11 @@ final class BusinessUsernames
             'changes_left' => $this->changesLeft($number, false),
             'changes_left_reserved' => $this->changesLeft($number, true),
             'coexistence' => (bool) $number->getAttribute('is_on_biz_app'),
+            // The latest change from engageX (also in the settings log), shown as "Last changed by … ".
+            'last_change' => ($row = DB::table('business_username_changes as c')->leftJoin('tenant_memberships as m', 'm.id', '=', 'c.membership_id')
+                ->leftJoin('users as u', 'u.id', '=', 'm.user_id')->where('c.phone_number_id', $number->id)->orderByDesc('c.created_at')
+                ->first(['c.username', 'c.created_at', 'u.name'])) !== null
+                ? ['username' => $row->username, 'by' => $row->name, 'at' => Carbon::parse($row->created_at)->toIso8601String()] : null,
             'error' => $error,
             // What customers see, in this order: their saved name → verified / OBA name → @username → phone.
             'customer_view' => [
@@ -142,12 +148,27 @@ final class BusinessUsernames
         return max(0, ($reserved ? self::LIMIT_RESERVED : self::LIMIT) - $used);
     }
 
+    /**
+     * Meta's status (approved | reserved | deleted) as a card state (config meta_identity.username.status_map);
+     * an unknown status with a username counts as approved, "deleted" as none.
+     */
+    public static function cardStatus(?string $username, ?string $status): ?string
+    {
+        $map = (array) config('meta_identity.username.status_map');
+        $status = $status !== null ? strtolower($status) : null;
+        if ($status !== null && array_key_exists($status, $map)) {
+            return $map[$status] === null ? null : (string) $map[$status];
+        }
+
+        return $username !== null ? 'approved' : null;
+    }
+
     /** business_username_updates webhook, and every read from Meta. */
     public function store(PhoneNumber $number, ?string $username, ?string $status): void
     {
         $number->forceFill([
             'business_username' => $username,
-            'business_username_status' => $status !== null && in_array($status, ['reserved', 'approved', 'revoked'], true) ? $status : ($username !== null ? 'approved' : null),
+            'business_username_status' => self::cardStatus($username, $status),
             'business_username_checked_at' => now(),
         ])->save();
     }

@@ -229,7 +229,7 @@ final class UsernamesBsuidTest extends TestCase
             'messaging_product' => 'whatsapp',
             'metadata' => ['display_phone_number' => '971585496310', 'phone_number_id' => '106540352242922'],
             'statuses' => [['id' => $wamid, 'status' => 'read', 'timestamp' => (string) now()->timestamp, 'recipient_type' => 'group',
-                'recipient_id' => 'GROUP1', 'recipient_participant_user_id' => 'AE.55555555555555555555']],
+                'recipient_id' => 'GROUP1', 'recipient_participant_id' => 'AE.55555555555555555555']],
         ]))->assertOk();
 
         $this->in(fn () => $this->assertSame('AE.55555555555555555555', MessageStatusEvent::query()->where('status', 'read')->sole()->getAttribute('participant_user_id')));
@@ -285,13 +285,13 @@ final class UsernamesBsuidTest extends TestCase
     {
         $this->usernameOnlyMessage();
         $contact = $this->in(fn () => Contact::query()->sole());
-        Http::fake(['graph.facebook.com/v27.0/106540352242922/contact_book*' => Http::response(['success' => true])]);
+        Http::fake(['graph.facebook.com/v27.0/106540352242922/contact_book*' => Http::response(['messaging_product' => 'whatsapp', 'deleted' => true])]);
         $this->actingAsMember($this->owner);
 
         $this->postJson('/api/v1/data/contact-erasures', ['contact_id' => $contact->id, 'reason' => 'The customer asked us to delete their data', 'confirm' => 'ERASE'])
             ->assertOk()->assertJsonPath('success', true)->assertJsonPath('contact_book.success', true)->assertJsonPath('contact_book.removed', 1);
 
-        Http::assertSent(fn (Request $r) => $r->method() === 'DELETE' && str_contains($r->url(), '/106540352242922/contact_book') && str_contains($r->url(), 'bsuid='.urlencode(self::BSUID)));
+        Http::assertSent(fn (Request $r) => $r->method() === 'DELETE' && str_contains($r->url(), '/106540352242922/contact_book') && str_contains($r->url(), 'bsuid='.urlencode(self::BSUID)) && str_contains($r->url(), 'messaging_product=whatsapp'));
         $this->in(fn () => $this->assertSame(0, Contact::query()->withTrashed()->where('bsuid', self::BSUID)->orWhere('username', 'ahmed.m')->count()));
     }
 

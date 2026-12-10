@@ -12,6 +12,7 @@ use App\Domain\Messaging\Events\MessageStored;
 use App\Domain\Messaging\Exceptions\MessageNotYetKnown;
 use App\Domain\Messaging\Models\Message;
 use App\Domain\Messaging\Models\MessageStatusEvent;
+use App\Infrastructure\Meta\MetaShape;
 use App\Support\Meta\MetaErrorCatalog;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -59,7 +60,8 @@ final class StatusApplier
             'occurred_at' => $at,
             'payload' => array_intersect_key($status, array_flip(['pricing', 'errors', 'conversation', 'recipient_id', 'recipient_user_id', 'recipient_type', 'recipient_participant_id', 'recipient_participant_user_id'])) ?: null,
             // Groups: each member's status, by their BSUID (the phone-based participant ID is missing for username users).
-            'participant_user_id' => is_scalar($status['recipient_participant_user_id'] ?? null) ? mb_substr((string) $status['recipient_participant_user_id'], 0, 160) : null,
+            // Group member (config meta_identity.statuses.participant_keys: Meta's recipient_participant_id first).
+            'participant_user_id' => ($p = MetaShape::string($status, 'statuses.participant_keys')) !== null ? mb_substr($p, 0, 160) : null,
         ]);
 
         $current = $message->status;

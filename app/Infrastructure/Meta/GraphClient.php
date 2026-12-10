@@ -264,60 +264,76 @@ final class GraphClient
     }
 
     /**
-     * DELETE /<PHONE_NUMBER_ID>/contact_book?bsuid= : Meta stops attaching the customer's phone to
-     * their BSUID in this portfolio's contact book (contact erasure).
+     * DELETE /<PHONE_NUMBER_ID>/contact_book?messaging_product=whatsapp&bsuid= : Meta stops attaching the
+     * customer's phone to their BSUID in this portfolio's contact book (contact erasure). Paths and
+     * field names: config/meta_identity.php.
      */
     public function deleteContactBookEntry(string $phoneNumberId, string $bsuid, string $token): bool
     {
-        return (bool) ($this->send('DELETE', "{$phoneNumberId}/contact_book", $token, query: ['bsuid' => $bsuid])['success'] ?? false);
+        $body = $this->send('DELETE', MetaShape::path('contact_book.path', $phoneNumberId), $token,
+            query: (array) MetaShape::config('contact_book.query') + [(string) MetaShape::config('contact_book.bsuid_param') => $bsuid]);
+
+        return (bool) (MetaShape::first($body, 'contact_book.ok_keys') ?? false);
     }
 
     /**
-     * GET /<PHONE_NUMBER_ID>/username: the business's @username on this number and its state.
+     * GET /<PHONE_NUMBER_ID>/username: the business's @username on this number and its state
+     * (approved | reserved; Meta's "deleted" means none). Shapes: config/meta_identity.php.
      *
      * @return array{username: ?string, status: ?string}
      */
     public function getBusinessUsername(string $phoneNumberId, string $token): array
     {
-        $body = $this->send('GET', "{$phoneNumberId}/username", $token);
+        $body = $this->send('GET', MetaShape::path('username.path', $phoneNumberId), $token);
         $row = isset($body['data'][0]) && is_array($body['data'][0]) ? $body['data'][0] : $body;
+        $status = MetaShape::string($row, 'username.status_keys');
 
-        return [
-            'username' => isset($row['username']) && is_string($row['username']) && $row['username'] !== '' ? $row['username'] : null,
-            'status' => isset($row['status']) && is_string($row['status']) ? strtolower($row['status']) : null,
-        ];
+        return ['username' => MetaShape::string($row, 'username.username_keys'), 'status' => $status !== null ? strtolower($status) : null];
     }
 
     /**
-     * GET /<PHONE_NUMBER_ID>/username_suggestions: names Meta reserved for this business.
+     * GET /<PHONE_NUMBER_ID>/username_suggestions: names Meta reserved for this business
+     * (Kapso's example: {"data":[{"username_suggestions":[...]}]}).
      *
      * @return list<string>
      */
     public function getBusinessUsernameSuggestions(string $phoneNumberId, string $token): array
     {
-        $body = $this->send('GET', "{$phoneNumberId}/username_suggestions", $token);
-        $rows = (array) ($body['data'] ?? $body['suggestions'] ?? $body['username_suggestions'] ?? []);
+        $body = $this->send('GET', MetaShape::path('username.suggestions_path', $phoneNumberId), $token);
+        $rows = MetaShape::first($body, 'username.suggestion_list_keys');
+        $rows = is_array($rows) ? $rows : [];
+        // A list of objects that each hold a list (data: [{username_suggestions: [...]}]) is flattened.
+        $flat = [];
+        foreach ($rows as $r) {
+            if (is_array($r) && isset($r['username_suggestions']) && is_array($r['username_suggestions'])) {
+                array_push($flat, ...$r['username_suggestions']);
+            } else {
+                $flat[] = $r;
+            }
+        }
 
-        return array_values(array_filter(array_map(fn ($r) => is_array($r) ? (string) ($r['username'] ?? '') : (is_string($r) ? $r : ''), $rows), fn ($u) => $u !== ''));
+        return array_values(array_unique(array_filter(array_map(fn ($r) => is_array($r) ? (string) ($r['username'] ?? '') : (is_string($r) ? $r : ''), $flat), fn ($u) => $u !== '')));
     }
 
     /**
-     * POST /<PHONE_NUMBER_ID>/username {username, transfer_action}: claims or requests a username.
-     * transfer_action "force_transfer" moves it from another number of the same portfolio.
+     * POST /<PHONE_NUMBER_ID>/username {username, transfer_action: none | force_transfer}: claims or
+     * requests a username; force_transfer moves it from another number of the same portfolio.
      *
      * @return ?string the new status: approved | reserved
      */
     public function setBusinessUsername(string $phoneNumberId, string $username, bool $forceTransfer, string $token): ?string
     {
-        $body = $this->send('POST', "{$phoneNumberId}/username", $token, ['username' => $username, 'transfer_action' => $forceTransfer ? 'force_transfer' : 'none']);
+        $body = $this->send('POST', MetaShape::path('username.path', $phoneNumberId), $token,
+            ['username' => $username, (string) MetaShape::config('username.transfer_field') => $forceTransfer ? 'force_transfer' : 'none']);
+        $status = MetaShape::string($body, 'username.status_keys');
 
-        return isset($body['status']) && is_string($body['status']) ? strtolower($body['status']) : null;
+        return $status !== null ? strtolower($status) : null;
     }
 
-    /** DELETE /<PHONE_NUMBER_ID>/username: releases the number's username. */
+    /** DELETE /<PHONE_NUMBER_ID>/username: releases the number's username (response shape unconfirmed). */
     public function deleteBusinessUsername(string $phoneNumberId, string $token): bool
     {
-        return (bool) ($this->send('DELETE', "{$phoneNumberId}/username", $token)['success'] ?? true);
+        return (bool) (MetaShape::first($this->send('DELETE', MetaShape::path('username.path', $phoneNumberId), $token), 'username.delete_ok_keys') ?? true);
     }
 
     /** POST /<PHONE_NUMBER_ID>/messages {status: read} — blue ticks for an inbound message. */

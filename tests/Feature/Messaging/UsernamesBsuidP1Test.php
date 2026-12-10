@@ -223,7 +223,8 @@ final class UsernamesBsuidP1Test extends TestCase
     {
         $base = 'graph.facebook.com/v27.0/'.self::A.'/username';
         Http::fake([
-            $base.'_suggestions*' => Http::response(['data' => [['username' => 'desertdrive']]]),
+            // Shape from Kapso's docs (Meta's page not reachable to confirm).
+            $base.'_suggestions*' => Http::response(['data' => [['username_suggestions' => ['desertdrive', 'desertdrive.ae']]]]),
             $base.'*' => fn (Request $r) => $r->method() === 'POST'
                 ? Http::response(['status' => 'reserved'])
                 : Http::response(['data' => []]),
@@ -244,7 +245,8 @@ final class UsernamesBsuidP1Test extends TestCase
 
         Http::fake([$base.'*' => fn (Request $r) => $r->method() === 'POST' ? Http::response(['status' => 'reserved']) : Http::response(['data' => []])]);
         $this->postJson($url, ['username' => 'desertdrive', 'reserved' => true])->assertOk()
-            ->assertJsonPath('data.secured', true)->assertJsonPath('data.status', 'reserved')->assertJsonPath('data.changes_left_reserved', 9);
+            ->assertJsonPath('data.secured', true)->assertJsonPath('data.status', 'reserved')->assertJsonPath('data.changes_left_reserved', 9)
+            ->assertJsonPath('data.last_change.username', 'desertdrive')->assertJsonPath('data.last_change.by', $this->owner->user->name);
         Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r['username'] === 'desertdrive' && $r['transfer_action'] === 'none');
         $this->in(fn () => $this->assertTrue(DB::table('settings_changes')->where('summary', 'like', '%@desertdrive%')->exists()));
 
@@ -282,9 +284,41 @@ final class UsernamesBsuidP1Test extends TestCase
         Notification::fake();
         $this->in(fn () => $this->numberA->forceFill(['business_username' => 'desertdrive', 'business_username_status' => 'approved'])->save());
 
-        $this->postWebhook($this->webhookBody('business_username_updates', ['display_phone_number' => '971585496310', 'username' => 'desertdrive', 'status' => 'revoked']))->assertOk();
+        // Meta: a revocation is context "revoked"; status "deleted" means the name was removed.
+        $this->postWebhook($this->webhookBody('business_username_updates', ['display_phone_number' => '971585496310', 'username' => 'desertdrive', 'status' => 'deleted', 'context' => 'revoked']))->assertOk();
 
-        $this->in(fn () => $this->assertSame('revoked', $this->numberA->refresh()->getAttribute('business_username_status')));
+        $this->in(function () {
+            $n = $this->numberA->refresh();
+            $this->assertSame('revoked', $n->getAttribute('business_username_status'));
+            $this->assertSame('desertdrive', $n->getAttribute('business_username'));
+        });
         Notification::assertSentOnDemand(NumberQualityNotification::class, fn (NumberQualityNotification $n) => str_contains($n->title, '@desertdrive'));
+    }
+
+    public function test_a_revoked_username_replaced_by_meta_shows_the_new_name_and_alerts(): void
+    {
+        Notification::fake();
+        $this->in(fn () => $this->numberA->forceFill(['business_username' => 'desertdrive', 'business_username_status' => 'approved'])->save());
+
+        $this->postWebhook($this->webhookBody('business_username_updates', ['display_phone_number' => '971585496310', 'username' => 'desertdrive_8812', 'status' => 'approved', 'context' => 'revoked']))->assertOk();
+
+        $this->in(function () {
+            $n = $this->numberA->refresh();
+            $this->assertSame('approved', $n->getAttribute('business_username_status'));
+            $this->assertSame('desertdrive_8812', $n->getAttribute('business_username'));
+        });
+        Notification::assertSentOnDemand(NumberQualityNotification::class, fn (NumberQualityNotification $n) => str_contains($n->body, '@desertdrive_8812'));
+    }
+
+    public function test_a_plain_status_update_moves_the_card_without_an_alert(): void
+    {
+        Notification::fake();
+        $this->in(fn () => $this->numberA->forceFill(['business_username' => 'desertdrive', 'business_username_status' => 'reserved'])->save());
+
+        $this->postWebhook($this->webhookBody('business_username_updates', ['display_phone_number' => '971585496310', 'username' => 'desertdrive', 'status' => 'approved']))->assertOk();
+        $this->in(fn () => $this->assertSame('approved', $this->numberA->refresh()->getAttribute('business_username_status')));
+        $this->postWebhook($this->webhookBody('business_username_updates', ['display_phone_number' => '971585496310', 'username' => 'desertdrive', 'status' => 'deleted']))->assertOk();
+        $this->in(fn () => $this->assertNull($this->numberA->refresh()->getAttribute('business_username')));
+        Notification::assertNothingSent();
     }
 }
