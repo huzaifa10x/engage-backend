@@ -647,6 +647,43 @@ final class GraphClient
         'is_official_business_account', 'platform_type', 'throughput', 'messaging_limit_tier', 'is_on_biz_app',
     ];
 
+    /**
+     * The WhatsApp accounts a system-user token can reach when debug_token lists none (Meta leaves
+     * granular_scopes' target_ids out for tokens that cover every asset assigned to the system user):
+     * the businesses it belongs to, then each business's owned and client WhatsApp accounts.
+     * Best effort: an edge Meta refuses is skipped.
+     *
+     * @return list<string>
+     */
+    public function discoverWabaIds(string $token): array
+    {
+        $ids = [];
+        try {
+            $businesses = (array) ($this->send('GET', 'me/businesses', $token, ['fields' => 'id', 'limit' => 50])['data'] ?? []);
+        } catch (MetaApiException) {
+            return [];
+        }
+        foreach ($businesses as $business) {
+            $businessId = (string) ($business['id'] ?? '');
+            if ($businessId === '') {
+                continue;
+            }
+            foreach (['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts'] as $edge) {
+                try {
+                    foreach ((array) ($this->send('GET', "{$businessId}/{$edge}", $token, ['fields' => 'id', 'limit' => 100])['data'] ?? []) as $waba) {
+                        if (isset($waba['id'])) {
+                            $ids[] = (string) $waba['id'];
+                        }
+                    }
+                } catch (MetaApiException) {
+                    // Not allowed for this token: the other edge may still answer.
+                }
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
     /** @return array<string, mixed> GET /<WABA_ID> */
     public function getWaba(string $wabaId, string $token): array
     {

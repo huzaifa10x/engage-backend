@@ -56,17 +56,29 @@ final class OwnNumberController extends Controller
 
     public function storeToken(Request $request): RedirectResponse
     {
-        $data = $request->validate(['label' => ['required', 'string', 'max:120'], 'token' => ['required', 'string', 'max:1024']]);
+        $data = $request->validate(['label' => ['required', 'string', 'max:120'], 'token' => ['required', 'string', 'max:1024'], 'waba_ids' => ['nullable', 'string', 'max:500']]);
 
-        return $this->attempt(fn () => $this->own->addToken($data['label'], $data['token'], $this->admin($request)), 'Token saved. Pick a number to connect.');
+        return $this->attempt(fn () => $this->own->addToken($data['label'], $data['token'], $this->admin($request), self::ids($data['waba_ids'] ?? null)), 'Token saved. Pick a number to connect.');
     }
 
     public function replaceToken(Request $request, string $token): RedirectResponse
     {
-        $data = $request->validate(['token' => ['required', 'string', 'max:1024']]);
+        $data = $request->validate(['token' => ['required', 'string', 'max:1024'], 'waba_ids' => ['nullable', 'string', 'max:500']]);
         $row = $this->token($token);
 
-        return $this->attempt(fn () => $this->own->replaceToken($row, $data['token'], $this->admin($request)), 'Token replaced. Every number that uses it was checked first.');
+        return $this->attempt(fn () => $this->own->replaceToken($row, $data['token'], $this->admin($request), self::ids($data['waba_ids'] ?? null)), 'Token replaced. Every number that uses it was checked first.');
+    }
+
+    /**
+     * WhatsApp account IDs typed in: digits only, separated by commas, spaces or new lines.
+     *
+     * @return list<string>
+     */
+    private static function ids(?string $raw): array
+    {
+        preg_match_all('/\d{6,20}/', (string) $raw, $m);
+
+        return array_values(array_unique($m[0]));
     }
 
     public function connect(Request $request): RedirectResponse

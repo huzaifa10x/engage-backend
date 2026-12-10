@@ -650,10 +650,11 @@ function AddTokenModal({
 }) {
     const [label, setLabel] = useState("");
     const [token, setToken] = useState("");
+    const [wabaIds, setWabaIds] = useState("");
     const submit = () =>
         router.post(
             "/admin/settings/numbers/tokens",
-            { label, token },
+            { label, token, waba_ids: wabaIds },
             {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -699,6 +700,17 @@ function AddTokenModal({
                     autoComplete="off"
                     spellCheck={false}
                     className="font-mono text-[12.5px]"
+                />
+            </Field>
+            <Field
+                label="WhatsApp account ID (optional)"
+                hint="Only if saving says Meta doesn't name the accounts this token covers. In WhatsApp Manager › Account overview. Separate several with commas."
+            >
+                <Input
+                    value={wabaIds}
+                    onChange={(e) => setWabaIds(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="4196122784014991"
                 />
             </Field>
         </Modal>

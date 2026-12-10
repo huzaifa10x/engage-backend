@@ -48,6 +48,9 @@ final class OwnNumbersTest extends TestCase
     /** @var array<string, mixed>|null error returned by POST /register */
     private ?array $registerError = null;
 
+    /** @var list<string> WhatsApp accounts the token's business owns (discovery when debug_token names none) */
+    private array $ownedWabas = [];
+
     /** @var list<array<string, string>> apps subscribed to the WABA */
     private array $apps = [];
 
@@ -112,6 +115,38 @@ final class OwnNumbersTest extends TestCase
         $this->from('/admin/settings/numbers')->post('/admin/settings/numbers/tokens', ['label' => '10X portfolio', 'token' => self::TOKEN])
             ->assertRedirect('/admin/settings/numbers')
             ->assertSessionHas('error', fn (string $m) => str_contains($m, 'whatsapp_business_messaging'));
+        $this->assertSame(0, $this->bypass(fn () => PlatformMetaToken::query()->count()));
+    }
+
+    public function test_a_token_meta_lists_no_accounts_for_finds_them_through_its_business_or_a_typed_id(): void
+    {
+        $this->staff();
+        // A system-user token covering everything assigned to it: debug_token names no accounts.
+        $this->debug['granular_scopes'] = [['scope' => 'whatsapp_business_management'], ['scope' => 'whatsapp_business_messaging'], ['scope' => 'business_management']];
+
+        // Found through the token's business.
+        $this->ownedWabas = [self::WABA];
+        $this->post('/admin/settings/numbers/tokens', ['label' => '10X', 'token' => self::TOKEN])->assertSessionHas('success');
+        $this->assertSame([self::WABA], $this->bypass(fn () => PlatformMetaToken::query()->sole()->waba_ids));
+        $this->bypass(fn () => PlatformMetaToken::query()->delete());
+
+        // Nothing found and nothing typed: the page asks for the account ID.
+        $this->ownedWabas = [];
+        $this->post('/admin/settings/numbers/tokens', ['label' => '10X', 'token' => self::TOKEN])
+            ->assertSessionHas('error', fn (string $m) => str_contains($m, 'Enter the WhatsApp account ID'));
+        $this->assertSame(0, $this->bypass(fn () => PlatformMetaToken::query()->count()));
+
+        // Typed in: read with the token first, then saved, and its numbers are listed.
+        $this->post('/admin/settings/numbers/tokens', ['label' => '10X', 'token' => self::TOKEN, 'waba_ids' => ' '.self::WABA.' '])->assertSessionHas('success');
+        $this->assertSame([self::WABA], $this->bypass(fn () => PlatformMetaToken::query()->sole()->waba_ids));
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), '/'.self::WABA.'?') && $r->method() === 'GET');
+    }
+
+    public function test_a_typed_account_the_token_does_not_cover_is_refused(): void
+    {
+        $this->staff();
+        $this->post('/admin/settings/numbers/tokens', ['label' => '10X', 'token' => self::TOKEN, 'waba_ids' => '999000000000001'])
+            ->assertSessionHas('error', fn (string $m) => str_contains($m, '999000000000001') && str_contains($m, 'Full control'));
         $this->assertSame(0, $this->bypass(fn () => PlatformMetaToken::query()->count()));
     }
 
@@ -505,6 +540,9 @@ final class OwnNumbersTest extends TestCase
         Http::preventStrayRequests();
         Http::fake([
             "{$v}/debug_token*" => fn () => Http::response(['data' => $this->debug]),
+            "{$v}/me/businesses*" => fn () => Http::response(['data' => [['id' => '1607000000000001']]]),
+            "{$v}/1607000000000001/owned_whatsapp_business_accounts*" => fn () => Http::response(['data' => array_map(fn ($id) => ['id' => $id], $this->ownedWabas)]),
+            "{$v}/1607000000000001/client_whatsapp_business_accounts*" => Http::response(['error' => ['code' => 100, 'message' => 'Unsupported get request', 'type' => 'GraphMethodException']], 400),
             "{$v}/".self::WABA.'/subscribed_apps*' => function (Request $r) {
                 if ($r->method() === 'POST') {
                     $this->apps = [['id' => '1234567890', 'name' => 'engageX']];

@@ -56,10 +56,11 @@ final class OwnNumbers
 
     // ── 1. The portfolio token ────────────────────────────────────────────────────────────
 
-    public function addToken(string $label, string $token, PlatformAdmin $admin): PlatformMetaToken
+    /** @param list<string> $wabaIds WhatsApp account IDs typed in, for tokens whose debug_token lists none */
+    public function addToken(string $label, string $token, PlatformAdmin $admin, array $wabaIds = []): PlatformMetaToken
     {
         $token = trim($token);
-        $info = $this->checkToken($token);
+        $info = $this->checkToken($token, $wabaIds);
 
         return $this->context->bypass(function () use ($label, $token, $info, $admin) {
             $row = PlatformMetaToken::query()->create([
@@ -84,13 +85,14 @@ final class OwnNumbers
      * Replacing a token: every number that uses the old one is checked with the new one first, and
      * the switch happens only when all of them still answer.
      */
-    public function replaceToken(PlatformMetaToken $row, string $token, PlatformAdmin $admin): PlatformMetaToken
+    /** @param list<string> $wabaIds WhatsApp account IDs typed in, for tokens whose debug_token lists none */
+    public function replaceToken(PlatformMetaToken $row, string $token, PlatformAdmin $admin, array $wabaIds = []): PlatformMetaToken
     {
         $token = trim($token);
-        $info = $this->checkToken($token);
-
         $wabas = $this->context->bypass(fn () => WabaAccount::query()->where('platform_token_id', $row->id)
             ->where('status', WabaStatus::Connected)->with('phoneNumbers')->get());
+        // The accounts the old token served are checked with the new one too (and kept on it).
+        $info = $this->checkToken($token, [...$wabaIds, ...array_map('strval', (array) $row->waba_ids), ...$wabas->pluck('waba_id')->map(fn ($id) => (string) $id)->all()]);
         foreach ($wabas as $waba) {
             if (! in_array($waba->waba_id, $info['waba_ids'], true)) {
                 throw new OwnNumberError("The new token can't reach WhatsApp account {$waba->waba_id}, which a connected number uses. Assign the WhatsApp account to the system user first.");
@@ -120,11 +122,14 @@ final class OwnNumbers
 
     /**
      * GET /debug_token: rejected unless it has both WhatsApp permissions, never expires and was
-     * made for the engageX app. Returns the WhatsApp accounts it can reach.
+     * made for the engageX app. Returns the WhatsApp accounts it can reach: the ones debug_token
+     * names; when it names none (a token covering everything assigned to the system user), the ones
+     * found through the token's businesses, plus any $wabaIds typed in, each read with the token.
      *
+     * @param  list<string>  $wabaIds
      * @return array{app_id: string, user_id: ?string, scopes: list<string>, waba_ids: list<string>}
      */
-    public function checkToken(string $token): array
+    public function checkToken(string $token, array $wabaIds = []): array
     {
         if ($token === '') {
             throw new OwnNumberError('Paste the system user\'s token.');
@@ -151,20 +156,43 @@ final class OwnNumbers
             throw new OwnNumberError('This token was made for another app. Generate it for the engageX app.', "Token app {$appId}, engageX app {$this->graph->appId()}");
         }
 
-        $wabaIds = [];
+        $named = [];
+        $listsTargets = false;
         foreach ((array) ($data['granular_scopes'] ?? []) as $grant) {
-            if (is_array($grant) && in_array($grant['scope'] ?? null, self::SCOPES, true)) {
-                foreach ((array) ($grant['target_ids'] ?? []) as $id) {
-                    $wabaIds[] = (string) $id;
+            if (is_array($grant) && in_array($grant['scope'] ?? null, self::SCOPES, true) && array_key_exists('target_ids', $grant)) {
+                $listsTargets = true;
+                foreach ((array) $grant['target_ids'] as $id) {
+                    $named[] = (string) $id;
                 }
             }
         }
-        $wabaIds = array_values(array_unique($wabaIds));
-        if ($wabaIds === []) {
-            throw new OwnNumberError('The token can\'t reach any WhatsApp account. Assign the WhatsApp account to the system user.');
+
+        $typed = array_values(array_unique(array_filter(array_map(fn ($id) => trim((string) $id), $wabaIds), fn (string $id) => $id !== '')));
+        foreach ($typed as $id) {
+            if ($listsTargets && ! in_array($id, $named, true)) {
+                throw new OwnNumberError("The token can't reach WhatsApp account {$id}. Assign it to the system user with Full control, then generate the token again.");
+            }
+            if (! $listsTargets) {
+                try {
+                    $this->graph->getWaba($id, $token);
+                } catch (MetaApiException $e) {
+                    $error = OwnNumberError::fromMeta($e);
+                    throw new OwnNumberError("The token can't read WhatsApp account {$id}. Assign it to the system user with Full control. ".$error->getMessage(), $error->details);
+                }
+            }
         }
 
-        return ['app_id' => $appId, 'user_id' => isset($data['user_id']) ? (string) $data['user_id'] : null, 'scopes' => $scopes, 'waba_ids' => $wabaIds];
+        // No target_ids at all: Meta leaves them out for a token that covers every asset assigned to
+        // the system user. Find the accounts through its businesses instead.
+        $found = $listsTargets ? $named : $this->graph->discoverWabaIds($token);
+        $reach = array_values(array_unique([...$found, ...$typed]));
+        if ($reach === []) {
+            throw new OwnNumberError($listsTargets
+                ? 'The token can\'t reach any WhatsApp account. Assign the WhatsApp account to the system user.'
+                : 'Meta doesn\'t say which WhatsApp accounts this token covers. Enter the WhatsApp account ID (WhatsApp Manager › Account overview) with the token.');
+        }
+
+        return ['app_id' => $appId, 'user_id' => isset($data['user_id']) ? (string) $data['user_id'] : null, 'scopes' => $scopes, 'waba_ids' => $reach];
     }
 
     // ── 2. Pick the number ────────────────────────────────────────────────────────────────
