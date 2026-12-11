@@ -61,14 +61,15 @@ final class WebhookProcessor
         // Own numbers (Settings › Numbers): one WhatsApp account in engageX's portfolio can have
         // numbers in several workspaces, so its events are routed by phone_number_id; events for
         // numbers engageX does not know are dropped. Account-level events go to every workspace.
-        $own = $this->ownAccounts($row->waba_id);
+        $wabaId = $this->routeWabaId($row);
+        $own = $this->ownAccounts($wabaId);
         if ($own !== []) {
             $this->processOwn($row, $value, $occurredAt, $own);
 
             return;
         }
 
-        [$waba, $tenant] = $this->resolve($row->waba_id);
+        [$waba, $tenant] = $this->resolve($wabaId);
 
         // An account no workspace has connected (or one disconnected and since reused elsewhere):
         // nothing in it is applied to any workspace. The raw event stays in the inbound log, marked
@@ -175,6 +176,32 @@ final class WebhookProcessor
 
             throw $e;
         }
+    }
+
+    /**
+     * The WhatsApp account a change belongs to. For own numbers (Settings › Numbers) Meta files
+     * delivery statuses, and a copy of inbound messages, under the number's paid messaging account
+     * (entry.id) instead of the account the number sits in. When no workspace knows the entry's
+     * account but metadata.phone_number_id is a connected own number, the change goes to the own
+     * number's account. Numbers connected through the signup popup are never routed this way: an
+     * unknown account's events stay dropped for them.
+     */
+    private function routeWabaId(object $row): ?string
+    {
+        if ($row->phone_number_id === null || $row->waba_id === null) {
+            return $row->waba_id;
+        }
+
+        return $this->context->bypass(function () use ($row): ?string {
+            if (WabaAccount::query()->where('waba_id', $row->waba_id)->exists()) {
+                return $row->waba_id;
+            }
+            $own = WabaAccount::query()->where('connection_type', 'own')->where('status', 'connected')
+                ->whereIn('id', PhoneNumber::query()->where('phone_number_id', $row->phone_number_id)->where('status', '!=', 'disconnected')->select('waba_account_id'))
+                ->value('waba_id');
+
+            return $own !== null ? (string) $own : $row->waba_id;
+        });
     }
 
     /** @return array{0: ?WabaAccount, 1: ?Tenant} */

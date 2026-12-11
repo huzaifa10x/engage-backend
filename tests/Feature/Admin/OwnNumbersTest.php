@@ -13,6 +13,7 @@ use App\Domain\Identity\Enums\PlatformRole;
 use App\Domain\Identity\Models\AdminAlert;
 use App\Domain\Identity\Models\PlatformAdmin;
 use App\Domain\Messaging\Models\Conversation;
+use App\Domain\Messaging\Models\Message;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\WhatsApp\Enums\PhoneNumberStatus;
 use App\Domain\WhatsApp\Enums\WabaStatus;
@@ -222,6 +223,28 @@ final class OwnNumbersTest extends TestCase
         $connected = $entries->firstWhere('action', 'own_number.connected');
         $this->assertSame($admin->id, $connected?->getAttribute('actor_id'));
         $this->assertSame('+971 58 555 0000', $connected?->getAttribute('meta')['number'] ?? null);
+    }
+
+    public function test_statuses_filed_under_the_paid_messaging_account_reach_the_own_number(): void
+    {
+        $this->staff();
+        $tenant = $this->createTenant();
+        $this->connect($this->addToken(), $tenant);
+        $this->post("/admin/settings/numbers/{$this->number()->id}/test", ['to' => '+971 50 123 4567'])->assertSessionHas('success');
+
+        // Meta sends the number's statuses (and a copy of inbound messages) with entry.id = its
+        // paid messaging account, an account no workspace has: routed by phone_number_id.
+        $paid = '2650000000000001';
+        $this->postWebhook($this->webhookBody('messages', [
+            'messaging_product' => 'whatsapp', 'metadata' => ['display_phone_number' => '971585550000', 'phone_number_id' => self::PHONE],
+            'statuses' => [['id' => 'wamid.TEST1', 'status' => 'delivered', 'timestamp' => (string) now()->timestamp, 'recipient_id' => '971501234567']],
+        ], $paid))->assertOk();
+        $this->postWebhook($this->webhookBody('messages', $this->inboundValue(['id' => 'wamid.IN-PAID'], phoneNumberId: self::PHONE), self::WABA))->assertOk();
+        $this->postWebhook($this->webhookBody('messages', $this->inboundValue(['id' => 'wamid.IN-PAID'], phoneNumberId: self::PHONE), $paid))->assertOk();
+
+        $this->assertSame('connected', OwnNumbers::verification($this->number()));
+        $this->assertSame(1, $this->tenantContext()->run($tenant, fn () => Message::query()->where('wamid', 'wamid.IN-PAID')->count()));
+        $this->assertSame(0, $this->bypass(fn () => DB::table('webhook_inbound_log')->where('waba_id', $paid)->where('process_status', 'ignored')->count()));
     }
 
     public function test_an_already_registered_number_is_not_registered_again(): void

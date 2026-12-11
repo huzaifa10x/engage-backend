@@ -20,7 +20,7 @@ final class ReplayWebhooks extends Command
     private const REPLAYABLE_WHEN_PROCESSED = ['history', 'smb_app_state_sync'];
 
     protected $signature = 'engage:webhooks:replay
-        {--status=failed : failed|deferred, or processed (only with --field=history or --field=smb_app_state_sync)}
+        {--status=failed : failed|deferred, ignored (only with --waba or --phone), or processed (only with --field=history or --field=smb_app_state_sync)}
         {--field=} {--waba=} {--phone= : Meta phone number id} {--since=} {--limit=5000}';
 
     protected $description = 'Re-dispatch stored Meta webhooks for processing (oldest first).';
@@ -37,8 +37,15 @@ final class ReplayWebhooks extends Command
 
             return self::FAILURE;
         }
-        if (! $again && ! in_array($status, ['failed', 'deferred'], true)) {
-            $this->components->error('--status must be failed or deferred.');
+        // Ignored webhooks (e.g. statuses filed under an account engageX did not route yet) are
+        // replayed for one account or number only; handlers are idempotent on wamid.
+        if ($status === 'ignored' && ! $this->option('waba') && ! $this->option('phone')) {
+            $this->components->error('--status=ignored needs --waba or --phone.');
+
+            return self::FAILURE;
+        }
+        if (! $again && ! in_array($status, ['failed', 'deferred', 'ignored'], true)) {
+            $this->components->error('--status must be failed, deferred or ignored.');
 
             return self::FAILURE;
         }
