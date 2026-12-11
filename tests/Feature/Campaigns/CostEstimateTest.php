@@ -6,6 +6,7 @@ namespace Tests\Feature\Campaigns;
 
 use App\Domain\Messaging\Models\Contact;
 use App\Domain\Messaging\Models\MemberNotification;
+use App\Domain\Pricing\MetaRates;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\Models\TenantMembership;
 use App\Domain\WhatsApp\Models\PhoneNumber;
@@ -88,6 +89,17 @@ final class CostEstimateTest extends TestCase
         $this->assertSame(['United Arab Emirates', 2, 0.0576, 0.1152], [$rows['AE']['market'], $rows['AE']['recipients'], $rows['AE']['rate'], $rows['AE']['cost']]);
         $this->assertSame(['Saudi Arabia', 1, 0.0576], [$rows['SA']['market'], $rows['SA']['recipients'], $rows['SA']['rate']]);
         $this->assertSame(['India', 1, 0.0118], [$rows['IN']['market'], $rows['IN']['recipients'], $rows['IN']['rate']]);
+    }
+
+    public function test_markets_added_to_the_october_2026_rate_card_use_their_own_rate(): void
+    {
+        $rates = app(MetaRates::class);
+        // Before: Bangladesh was Rest of Asia Pacific, Iraq Rest of Middle East, Kazakhstan Other.
+        $this->assertSame(['Bangladesh', 0.0037], [$rates->marketFor('BD'), $rates->rate('Bangladesh', 'UTILITY')]);
+        $this->assertSame(['Iraq', 0.0341], [$rates->marketFor('IQ'), $rates->rate('Iraq', 'MARKETING')]);
+        $this->assertSame(['Kazakhstan', 0.018], [$rates->marketFor('KZ'), $rates->rate('Kazakhstan', 'AUTHENTICATION')]);
+        $this->assertSame(['Ukraine', 'Morocco', 'Sri Lanka', 'Nepal', 'Hungary', 'Romania'], array_map(fn ($c) => $rates->marketFor($c), ['UA', 'MA', 'LK', 'NP', 'HU', 'RO']));
+        $this->assertSame('Rest of Middle East', $rates->marketFor('JO')); // regions keep their other countries
     }
 
     public function test_utility_is_free_inside_the_customer_service_window(): void
